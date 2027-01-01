@@ -2408,7 +2408,7 @@
     "hash": ""
   },
   {
-    "input": "http://example.com//foo",
+    "input": "http://example.com/\ufeff/foo",
     "base": null,
     "href": "http://example.com/%EF%BB%BF/foo",
     "origin": "http://example.com",
@@ -2423,7 +2423,7 @@
     "hash": ""
   },
   {
-    "input": "http://example.com//foo//bar",
+    "input": "http://example.com/\u202e/foo/\u202d/bar",
     "base": null,
     "href": "http://example.com/%E2%80%AE/foo/%E2%80%AD/bar",
     "origin": "http://example.com",

@@ -115,8 +115,8 @@ authorization of the copyright holder.
 ================================================================================
 web-platform-tests, commit cd125d3e76cc2db5f67daee8acf529c8ac03ef6d (BSD-3-Clause)
 https://github.com/web-platform-tests/wpt
-The .json files in oracle/wpt/ are copies from url/resources/. In urltestdata.json, emoji are written as JSON
-escapes, which mean the same; the rest is unchanged. Only the tests use them.
+The .json files in oracle/wpt/ are copies from url/resources/. In urltestdata.json, emoji and invisible characters
+are written as JSON escapes, which mean the same; the rest is unchanged. Only the tests use them.
 ================================================================================
 
 # The 3-Clause BSD License
