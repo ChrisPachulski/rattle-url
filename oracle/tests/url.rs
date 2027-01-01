@@ -2,6 +2,7 @@
 
 use oracle_url::{Random, cases, seed};
 
+
 /// What one URL says, as one text.
 fn ours(url: &rattle_url::Url) -> String {
     let pairs: Vec<(String, String)> = url
@@ -59,50 +60,48 @@ fn theirs(url: &url::Url) -> String {
 
 #[derive(Default, Debug)]
 struct Counts {
+    /// Both take it, and say the same about it.
     accepted: usize,
+    /// Both refuse it, and give the same reason.
     refused: usize,
-    /// Host names that url takes and rattle_url refuses, since they need rules that it lacks.
-    beyond_idna: usize,
+    /// They differ, and ada, which follows the URL Standard too, agrees with rattle_url.
+    only_url_differs: usize,
 }
 
-/// Whether `input` has a character that rattle_url refuses in any name, or one in punycode, which
-/// may stand for such a character.
-fn beyond_idna(input: &str) -> bool {
-    let decoded = rattle_url::percent::decode_lossy(input);
-    decoded.to_ascii_lowercase().contains("xn--")
-        || decoded.chars().filter(|c| !c.is_ascii()).any(|c| {
-            rattle_url::Url::parse(&format!("http://x{c}y.com/"))
-                == Err(rattle_url::ParseError::IdnaError)
-        })
+/// What ada makes of the same text.
+fn by_ada(input: &str, base: Option<&str>) -> Option<String> {
+    ada_url::Url::parse(input, base).ok().map(|url| url.href().to_string())
 }
 
 type Pair = (rattle_url::Url, url::Url);
 
 fn same(
-    what: &str,
+    input: &str,
+    base: Option<&str>,
     ours_: Result<rattle_url::Url, rattle_url::ParseError>,
     theirs_: Result<url::Url, url::ParseError>,
     counts: &mut Counts,
 ) -> Option<Pair> {
+    let agree = match (&ours_, &theirs_) {
+        (Ok(a), Ok(b)) => ours(a) == theirs(b),
+        (Err(a), Err(b)) => a.to_string() == b.to_string(),
+        _ => false,
+    };
+    if !agree {
+        let text = ours_.as_ref().ok().map(|url| url.to_string());
+        assert_eq!(text, by_ada(input, base), "{input:?} on {base:?}: ours, then ada. url says {theirs_:?}");
+        counts.only_url_differs += 1;
+        return None;
+    }
     match (ours_, theirs_) {
         (Ok(a), Ok(b)) => {
-            assert_eq!(ours(&a), theirs(&b), "{what}");
             counts.accepted += 1;
             Some((a, b))
         }
-        (Err(rattle_url::ParseError::IdnaError), Ok(_)) if beyond_idna(what) => {
-            counts.beyond_idna += 1;
-            None
-        }
-        (Err(a), Err(b)) => {
-            // url may have taken such a name and found another mistake after it.
-            if a != rattle_url::ParseError::IdnaError || !beyond_idna(what) {
-                assert_eq!(a.to_string(), b.to_string(), "{what}");
-            }
+        _ => {
             counts.refused += 1;
             None
         }
-        (a, b) => panic!("{what}: ours {a:?}, theirs {b:?}"),
     }
 }
 
@@ -215,22 +214,8 @@ fn mutate(random: &mut Random, text: &str) -> String {
     chars.into_iter().collect()
 }
 
-/// url puts a slash after a drive letter that a tab follows, which this does not follow.
-fn without_tabs_in_files(input: String, base_is_file: bool) -> String {
-    let plain: String = input
-        .chars()
-        .filter(|c| !matches!(c, '\t' | '\n' | '\r'))
-        .collect();
-    let start = plain.trim_start_matches(|c| c <= ' ').to_ascii_lowercase();
-    if base_is_file || start.starts_with("file:") {
-        plain
-    } else {
-        input
-    }
-}
-
 fn both(input: &str, counts: &mut Counts) -> Option<Pair> {
-    same(input, rattle_url::Url::parse(input), url::Url::parse(input), counts)
+    same(input, None, rattle_url::Url::parse(input), url::Url::parse(input), counts)
 }
 
 #[test]
@@ -243,7 +228,7 @@ fn parses() {
         if random.one_in(2) {
             input = mutate(&mut random, &input);
         }
-        both(&without_tabs_in_files(input, false), &mut counts);
+        both(&input, &mut counts);
     }
     println!("parses: seed {seed}, {cases} cases, {counts:?}");
 }
@@ -255,7 +240,7 @@ fn joins() {
     let mut counts = Counts::default();
     let (mut done, mut failed) = (0, 0);
     while done < cases {
-        let text = without_tabs_in_files(absolute(&mut random), false);
+        let text = absolute(&mut random);
         let Some((a, b)) = both(&text, &mut Counts::default()) else {
             continue;
         };
@@ -268,15 +253,13 @@ fn joins() {
             if random.one_in(3) {
                 input = mutate(&mut random, &input);
             }
-            let input = without_tabs_in_files(input, a.scheme() == "file");
-            let what = format!("{a} + {input}");
             // url itself fails a debug assertion on a few.
             let Ok(theirs) = std::panic::catch_unwind(|| b.join(&input)) else {
                 assert_eq!(a.scheme(), "file");
                 failed += 1;
                 continue;
             };
-            same(&what, a.join(&input), theirs, &mut counts);
+            same(&input, Some(a.as_str()), a.join(&input), theirs, &mut counts);
             done += 1;
         }
     }
@@ -284,8 +267,43 @@ fn joins() {
     assert!(failed * 1_000 < done);
 }
 
+/// A change that the web's `URL` has too, for ada.
+enum Web {
+    Path(String),
+    Query(Option<String>),
+    Fragment(Option<String>),
+    Host(Option<String>),
+    Scheme(String),
+    Password(Option<String>),
+    /// None of those.
+    Other,
+}
+
+/// What ada makes of the change, or `None` if it has no such one.
+fn changed_by_ada(before: &str, change: &Web) -> Option<String> {
+    let mut url = ada_url::Url::parse(before, None).ok()?;
+    match change {
+        Web::Path(path) => {
+            let _ = url.set_pathname(Some(path));
+        }
+        Web::Query(query) => url.set_search(query.as_deref()),
+        Web::Fragment(fragment) => url.set_hash(fragment.as_deref()),
+        Web::Host(Some(host)) => {
+            let _ = url.set_hostname(Some(host));
+        }
+        Web::Scheme(scheme) => {
+            let _ = url.set_protocol(scheme);
+        }
+        Web::Password(password) => {
+            let _ = url.set_password(password.as_deref());
+        }
+        Web::Host(None) | Web::Other => return None,
+    }
+    Some(url.href().to_string())
+}
+
 /// Applies the same change to both.
-fn change(random: &mut Random, a: &mut rattle_url::Url, b: &mut url::Url) -> String {
+fn change(random: &mut Random, a: &mut rattle_url::Url, b: &mut url::Url) -> (String, Web) {
     let some = |random: &mut Random, texts: &[&str]| -> Option<String> {
         if random.one_in(5) {
             None
@@ -300,29 +318,26 @@ fn change(random: &mut Random, a: &mut rattle_url::Url, b: &mut url::Url) -> Str
             if random.one_in(3) {
                 text = text.trim_start_matches('/').to_string();
             }
-            if a.scheme() == "file" {
-                text = without_tabs_in_files(text, true);
-            }
             a.set_path(&text);
             b.set_path(&text);
-            format!("set_path {text:?}")
+            (format!("set_path {text:?}"), Web::Path(text))
         }
         1 => {
             let text = some(random, QUERIES);
             a.set_query(text.as_deref());
             b.set_query(text.as_deref());
-            format!("set_query {text:?}")
+            (format!("set_query {text:?}"), Web::Query(text))
         }
         2 => {
             let text = some(random, FRAGMENTS);
             a.set_fragment(text.as_deref());
             b.set_fragment(text.as_deref());
-            format!("set_fragment {text:?}")
+            (format!("set_fragment {text:?}"), Web::Fragment(text))
         }
         3 => {
             let port = [None, Some(80), Some(443), Some(8080), Some(0)][random.below(5)];
             assert_eq!(a.set_port(port), b.set_port(port));
-            format!("set_port {port:?}")
+            (format!("set_port {port:?}"), Web::Other)
         }
         4 => {
             let mut text = some(random, HOSTS);
@@ -331,8 +346,8 @@ fn change(random: &mut Random, a: &mut rattle_url::Url, b: &mut url::Url) -> Str
             if (a.path().is_empty() || a.path().starts_with("//")) && text.is_none() {
                 text = Some("h".to_string());
             }
-            // Without a host, url reads a port as a password.
-            if text.as_deref() == Some("") && a.port().is_some() {
+            // Without a host, url keeps a port and a user, and rattle_url refuses.
+            if text.as_deref() == Some("") && (a.port().is_some() || b.authority().contains('@')) {
                 text = Some("h".to_string());
             }
             // Not the hosts that only url takes.
@@ -348,23 +363,23 @@ fn change(random: &mut Random, a: &mut rattle_url::Url, b: &mut url::Url) -> Str
                 *a = rattle_url::Url::parse(a.as_str()).unwrap();
                 *b = url::Url::parse(b.as_str()).unwrap();
             }
-            format!("set_host {text:?}")
+            (format!("set_host {text:?}"), Web::Host(text))
         }
         5 => {
             let text = random.pick(&["", "u", "a b", "é:", "%40"]);
             assert_eq!(a.set_username(text), b.set_username(text));
-            format!("set_username {text:?}")
+            (format!("set_username {text:?}"), Web::Other)
         }
         6 => {
             let text = some(random, &["", "u", "a b", "é:@", "%40"]);
             let (ours, theirs) = (a.set_password(text.as_deref()), b.set_password(text.as_deref()));
             assert_eq!(ours, theirs);
-            format!("set_password {text:?}")
+            (format!("set_password {text:?}"), Web::Password(text))
         }
         7 => {
             let text = random.pick(SCHEMES);
             assert_eq!(a.set_scheme(text), b.set_scheme(text));
-            format!("set_scheme {text:?}")
+            (format!("set_scheme {text:?}"), Web::Scheme(text.to_string()))
         }
         8 => {
             let ip = [
@@ -372,7 +387,10 @@ fn change(random: &mut Random, a: &mut rattle_url::Url, b: &mut url::Url) -> Str
                 std::net::IpAddr::from([0x2001, 0xdb8, 0, 0, 1, 0, 0, 1]),
             ][random.below(2)];
             assert_eq!(a.set_ip_host(ip), b.set_ip_host(ip));
-            format!("set_ip_host {ip}")
+            {
+                let text = if ip.is_ipv6() { format!("[{ip}]") } else { ip.to_string() };
+                (format!("set_ip_host {ip}"), Web::Host(Some(text)))
+            }
         }
         9 => {
             let clear = random.one_in(3);
@@ -387,7 +405,7 @@ fn change(random: &mut Random, a: &mut rattle_url::Url, b: &mut url::Url) -> Str
             }
             q.extend_pairs(pairs.iter().copied()).append_key_only("k ");
             r.extend_pairs(pairs.iter().copied()).append_key_only("k ");
-            format!("query_pairs_mut {clear} {pairs:?}")
+            (format!("query_pairs_mut {clear} {pairs:?}"), Web::Other)
         }
         _ => {
             let ours = a.path_segments_mut();
@@ -421,7 +439,7 @@ fn change(random: &mut Random, a: &mut rattle_url::Url, b: &mut url::Url) -> Str
                     what.push_str(&format!(" {step} {segment:?}"));
                 }
             }
-            what
+            (what, Web::Other)
         }
     }
 }
@@ -430,20 +448,41 @@ fn change(random: &mut Random, a: &mut rattle_url::Url, b: &mut url::Url) -> Str
 fn setters() {
     let (seed, cases) = (seed(), cases(1_000_000) / 2);
     let mut random = Random::new(seed ^ 2);
-    let mut done = 0;
+    let (mut done, mut only_url_differs, mut marked) = (0, 0, 0);
     while done < cases {
-        let text = without_tabs_in_files(absolute(&mut random), false);
+        let text = absolute(&mut random);
         let Some((mut a, mut b)) = both(&text, &mut Counts::default()) else {
             continue;
         };
         for _ in 0..4 {
             let before = a.to_string();
-            let what = change(&mut random, &mut a, &mut b);
-            assert_eq!(ours(&a), theirs(&b), "{what} on {before}");
+            let (what, web) = change(&mut random, &mut a, &mut b);
             done += 1;
+            // What a change leaves reads as the same URL. As in url, set_path puts a `?` or `#` into an
+            // opaque path as it is, and set_host takes `localhost` in a file URL. Those don't.
+            let again = rattle_url::Url::parse(a.as_str()).unwrap();
+            let odd = a.cannot_be_a_base() && a.path().contains(['?', '#'])
+                || a.scheme() == "file" && a.host_str() == Some("localhost");
+            if odd {
+                break;
+            }
+            assert_eq!((again.as_str(), again.path()), (a.as_str(), a.path()), "{what} on {before}");
+            if ours(&a) != theirs(&b) {
+                if matches!(web, Web::Other) && before.contains(":/.//") {
+                    // url loses track of the `/.` before a path that starts with two slashes. ada has no
+                    // such change, so only the check above holds for these.
+                    marked += 1;
+                    break;
+                }
+                let ada = changed_by_ada(&before, &web);
+                assert_eq!(Some(a.to_string()), ada, "{what} on {before}: ours, then ada. url says {b}");
+                only_url_differs += 1;
+                break;
+            }
         }
     }
-    println!("setters: seed {seed}, {done} cases");
+    println!("setters: seed {seed}, {done} cases, only url differs on {only_url_differs}, {marked} unchecked");
+    assert!(marked * 1_000 < done);
 }
 
 /// Every character alone in a name, and then names of several.

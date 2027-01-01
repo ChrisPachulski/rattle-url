@@ -1,72 +1,79 @@
-//! URLs without dependencies: `url::Url` 2.5.9, which reqwest re-exports as `reqwest::Url`,
-//! with its names and results.
+//! URLs by the WHATWG rules, with the names of `url` 2.5.9, which reqwest re-exports as
+//! `reqwest::Url`.
 //!
-//! Non-ASCII host names are handled for the letters in [`idna`]'s table and refused otherwise.
+//! The parser and every change to a URL are in `core/`, which is proved. This crate is the API around
+//! it.
 
 mod error;
+mod file_path;
 pub mod form;
 mod host;
 pub mod idna;
+mod options;
 mod origin;
-mod parser;
 pub mod percent;
+mod position;
+pub mod quirks;
 mod segments;
-mod tables;
 #[cfg(test)]
 mod tests;
 
-use std::borrow::Borrow;
+use std::borrow::{Borrow, Cow};
 use std::cmp::Ordering;
 use std::fmt;
 use std::hash::{Hash, Hasher};
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv4Addr};
+
+use rattle_url_core::text::Kind;
+use rattle_url_core::{host as core_host, parse, text, url};
 
 pub use error::ParseError;
 pub use form::QueryPairs;
 pub use host::Host;
+pub use options::{EncodingOverride, ParseOptions};
 pub use origin::Origin;
+pub use position::Position;
 pub use segments::PathSegmentsMut;
-
-use parser::{Context, Parser, SchemeKind, clean, default_port};
-use percent::{Set, encode_into};
 
 /// A parsed URL. It is one string, and where its parts start and end:
 /// `scheme://username:password@host:port/path?query#fragment`.
-#[derive(Clone)]
 pub struct Url {
-    text: String,
-    /// Before the `:`.
-    scheme_end: usize,
-    /// Before the `:` of a password or the `@`.
-    username_end: usize,
-    host_start: usize,
-    host_end: usize,
-    host: Option<Host<()>>,
-    port: Option<u16>,
-    path_start: usize,
-    /// At the `?`.
-    query_start: Option<usize>,
-    /// At the `#`.
-    fragment_start: Option<usize>,
+    pub(crate) core: url::Url,
 }
 
-fn without_name(host: Host<String>) -> Host<()> {
-    match host {
-        Host::Domain(_) => Host::Domain(()),
-        Host::Ipv4(ip) => Host::Ipv4(ip),
-        Host::Ipv6(ip) => Host::Ipv6(ip),
+impl Clone for Url {
+    fn clone(&self) -> Url {
+        Url { core: self.core.copy() }
     }
 }
 
+/// The text without its tabs and newlines.
+pub(crate) fn clean(input: &str) -> Cow<'_, str> {
+    let ignored = |c: char| matches!(c, '\t' | '\n' | '\r');
+    if input.contains(ignored) {
+        let kept: String = input.chars().filter(|c| !ignored(*c)).collect();
+        Cow::Owned(kept)
+    } else {
+        Cow::Borrowed(input)
+    }
+}
+
+pub(crate) fn default_port(scheme: &str) -> Option<u16> {
+    text::default_port(scheme.as_bytes())
+}
+
 impl Url {
+    pub(crate) fn parse_with(input: &str, base: Option<&Url>) -> Result<Url, ParseError> {
+        Ok(Url { core: parse::parse(input.as_bytes(), base.map(|base| &base.core))? })
+    }
+
     pub fn parse(input: &str) -> Result<Url, ParseError> {
-        Parser::new(String::with_capacity(input.len() + 1), Context::Url).parse_url(input, None)
+        Url::parse_with(input, None)
     }
 
     /// Parses `input`, which may be relative, with this URL as its base.
     pub fn join(&self, input: &str) -> Result<Url, ParseError> {
-        let room = self.text.len() + input.len() + 1;
-        Parser::new(String::with_capacity(room), Context::Url).parse_url(input, Some(self))
+        Url::parse_with(input, Some(self))
     }
 
     /// Parses `input` and adds `pairs` to its query.
@@ -82,168 +89,124 @@ impl Url {
         Ok(url)
     }
 
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn from_parts(
-        text: String,
-        scheme_end: usize,
-        username_end: usize,
-        host_start: usize,
-        host_end: usize,
-        host: Option<Host<String>>,
-        port: Option<u16>,
-        path_start: usize,
-        query_start: Option<usize>,
-        fragment_start: Option<usize>,
-    ) -> Url {
-        Url {
-            text,
-            scheme_end,
-            username_end,
-            host_start,
-            host_end,
-            host: host.map(without_name),
-            port,
-            path_start,
-            query_start,
-            fragment_start,
+    /// Options for parsing: a base, and the encoding of the query.
+    pub fn options<'a>() -> ParseOptions<'a> {
+        ParseOptions::new()
+    }
+
+    /// The relative URL that gives `url` when it is joined to this one, if scheme, host and port are the
+    /// same. User names and passwords are ignored.
+    pub fn make_relative(&self, url: &Url) -> Option<String> {
+        if self.cannot_be_a_base()
+            || self.scheme() != url.scheme()
+            || self.host() != url.host()
+            || self.port() != url.port()
+        {
+            return None;
         }
-    }
-
-    /// This URL with another query and fragment, which `text` has.
-    pub(crate) fn with_text(
-        &self,
-        text: String,
-        query_start: Option<usize>,
-        fragment_start: Option<usize>,
-    ) -> Url {
-        Url {
-            text,
-            scheme_end: self.scheme_end,
-            username_end: self.username_end,
-            host_start: self.host_start,
-            host_end: self.host_end,
-            host: self.host.clone(),
-            port: self.port,
-            path_start: self.path_start,
-            query_start,
-            fragment_start,
+        let split = |path: &str| -> (Vec<String>, String) {
+            let mut parts: Vec<String> = path.split('/').map(|s| s.to_string()).collect();
+            let name = parts.pop().unwrap_or_default();
+            (parts, name)
+        };
+        let (from, from_name) = split(self.path());
+        let (to, to_name) = split(url.path());
+        let mut same = 0;
+        while same < from.len() && same < to.len() && from[same] == to[same] {
+            same += 1;
         }
-    }
-
-    pub(crate) fn bounds(&self) -> (usize, usize, usize, usize, usize) {
-        (
-            self.scheme_end,
-            self.username_end,
-            self.host_start,
-            self.host_end,
-            self.path_start,
-        )
-    }
-
-    pub(crate) fn query_start(&self) -> Option<usize> {
-        self.query_start
-    }
-
-    pub(crate) fn before_fragment(&self) -> &str {
-        match self.fragment_start {
-            Some(i) => &self.text[..i],
-            None => self.text.as_str(),
+        let mut relative = String::new();
+        for segment in &from[same..] {
+            if segment.is_empty() {
+                break;
+            }
+            if !relative.is_empty() {
+                relative.push('/');
+            }
+            relative.push_str("..");
         }
-    }
-
-    pub(crate) fn before_query(&self) -> &str {
-        &self.text[..self.path_end()]
-    }
-
-    fn path_end(&self) -> usize {
-        self.query_start
-            .or(self.fragment_start)
-            .unwrap_or(self.text.len())
+        for segment in &to[same..] {
+            if !relative.is_empty() {
+                relative.push('/');
+            }
+            relative.push_str(segment.as_str());
+        }
+        if !relative.is_empty() || from_name != to_name {
+            if to_name.is_empty() || !relative.is_empty() {
+                relative.push('/');
+            }
+            relative.push_str(to_name.as_str());
+        }
+        if let Some(query) = url.query() {
+            relative.push('?');
+            relative.push_str(query);
+        }
+        if let Some(fragment) = url.fragment() {
+            relative.push('#');
+            relative.push_str(fragment);
+        }
+        Some(relative)
     }
 
     pub fn as_str(&self) -> &str {
-        self.text.as_str()
+        self.core.as_str()
     }
 
     pub fn into_string(self) -> String {
-        self.text
+        percent::lossy(self.core.into_bytes())
     }
 
     pub fn scheme(&self) -> &str {
-        &self.text[..self.scheme_end]
+        self.core.scheme()
     }
 
     pub fn is_special(&self) -> bool {
-        self.kind().is_special()
+        text::is_special(self.core.kind())
     }
 
-    fn kind(&self) -> SchemeKind {
-        SchemeKind::of(self.scheme())
+    fn is_file(&self) -> bool {
+        matches!(self.core.kind(), Kind::File)
     }
 
     pub fn has_authority(&self) -> bool {
-        self.text[self.scheme_end..].starts_with("://")
+        self.core.has_authority()
     }
 
     /// User, host and port as they are written.
     pub fn authority(&self) -> &str {
-        // After its host was removed, a URL's path may start with `//` too.
-        if self.has_authority() && self.path_start > self.scheme_end + 3 {
-            &self.text[self.scheme_end + 3..self.path_start]
-        } else {
-            ""
-        }
+        self.core.authority()
     }
 
     /// Whether nothing can be resolved against this URL, as with `data:` and `mailto:`.
     pub fn cannot_be_a_base(&self) -> bool {
-        !self.text[self.scheme_end + 1..].starts_with('/')
+        self.core.is_opaque()
     }
 
     /// The escaped user name, or `""`.
     pub fn username(&self) -> &str {
-        if self.has_authority() && self.username_end > self.scheme_end + 3 {
-            &self.text[self.scheme_end + 3..self.username_end]
-        } else {
-            ""
-        }
+        self.core.username()
     }
 
     /// The escaped password.
     pub fn password(&self) -> Option<&str> {
-        if self.has_authority() && self.byte_at(self.username_end) == Some(b':') {
-            // A port's colon follows the host, which is after the user's name.
-            if self.username_end < self.host_start {
-                return Some(&self.text[self.username_end + 1..self.host_start - 1]);
-            }
-        }
-        None
-    }
-
-    fn byte_at(&self, i: usize) -> Option<u8> {
-        self.text.as_bytes().get(i).copied()
+        self.core.password()
     }
 
     pub fn has_host(&self) -> bool {
-        self.host.is_some()
+        !matches!(self.core.host(), core_host::Host::Empty)
     }
 
     /// The host as it is written, with the brackets of an IPv6 address.
     pub fn host_str(&self) -> Option<&str> {
-        match self.host {
-            Some(_) => Some(&self.text[self.host_start..self.host_end]),
-            None => None,
-        }
+        if self.has_host() { Some(self.core.host_text()) } else { None }
     }
 
     pub fn host(&self) -> Option<Host<&str>> {
-        match &self.host {
-            None => None,
-            Some(Host::Domain(_)) => {
-                Some(Host::Domain(&self.text[self.host_start..self.host_end]))
-            }
-            Some(Host::Ipv4(ip)) => Some(Host::Ipv4(*ip)),
-            Some(Host::Ipv6(ip)) => Some(Host::Ipv6(*ip)),
+        match self.core.host() {
+            core_host::Host::Empty => None,
+            core_host::Host::Name => Some(Host::Domain(self.core.host_text())),
+            core_host::Host::Ipv4(address) => Some(Host::Ipv4(Ipv4Addr::from(address))),
+            core_host::Host::Ipv6(pieces) => Some(Host::Ipv6(host::ipv6(pieces))),
         }
     }
 
@@ -253,40 +216,35 @@ impl Url {
 
     /// The host if it is a name.
     pub fn domain(&self) -> Option<&str> {
-        match &self.host {
-            Some(Host::Domain(_)) => self.host_str(),
+        match self.core.host() {
+            core_host::Host::Name => Some(self.core.host_text()),
             _ => None,
         }
     }
 
     /// The port, unless it is the scheme's own.
     pub fn port(&self) -> Option<u16> {
-        self.port
+        self.core.port()
     }
 
     pub fn port_or_known_default(&self) -> Option<u16> {
-        match self.port {
+        match self.core.port() {
             Some(port) => Some(port),
-            None => default_port(self.scheme()),
+            None => self.core.default_port(),
         }
     }
 
     pub fn path(&self) -> &str {
-        &self.text[self.path_start..self.path_end()]
+        self.core.path()
     }
 
     /// The segments between the path's slashes, or `None` if the URL can't be a base.
     pub fn path_segments(&self) -> Option<std::str::Split<'_, char>> {
-        match self.path().strip_prefix('/') {
-            Some(rest) => Some(rest.split('/')),
-            None => None,
-        }
+        self.path().strip_prefix('/').map(|rest| rest.split('/'))
     }
 
     pub fn query(&self) -> Option<&str> {
-        let start = self.query_start?;
-        let end = self.fragment_start.unwrap_or(self.text.len());
-        Some(&self.text[start + 1..end])
+        self.core.query()
     }
 
     /// The query's names and values, decoded.
@@ -295,85 +253,25 @@ impl Url {
     }
 
     pub fn fragment(&self) -> Option<&str> {
-        let start = self.fragment_start?;
-        Some(&self.text[start + 1..])
+        self.core.fragment()
     }
 
     pub fn origin(&self) -> Origin {
         Origin::of(self)
     }
 
-    /// Moves everything from `at` on, after the text before it changed its length.
-    fn shift(&mut self, at: usize, old: usize, new: usize) {
-        let moved = |i: usize| if i >= at { i - old + new } else { i };
-        self.host_start = moved(self.host_start);
-        self.host_end = moved(self.host_end);
-        self.path_start = moved(self.path_start);
-        self.query_start = self.query_start.map(moved);
-        self.fragment_start = self.fragment_start.map(moved);
-    }
-
-    fn edit<F: FnOnce(&mut Parser)>(&mut self, f: F) {
-        let mut parser = Parser::new(std::mem::take(&mut self.text), Context::Setter);
-        f(&mut parser);
-        self.text = parser.out;
-    }
-
-    /// Without a query or fragment after it, an opaque path ends without spaces.
-    fn strip_opaque_path(&mut self) {
-        if self.cannot_be_a_base()
-            && self.query_start.is_none()
-            && self.fragment_start.is_none()
-        {
-            let end = self.text.trim_end_matches(' ').len();
-            self.text.truncate(end);
-        }
-    }
-
     pub fn set_fragment(&mut self, fragment: Option<&str>) {
-        self.take_fragment();
         match fragment {
-            Some(fragment) => {
-                self.fragment_start = Some(self.text.len());
-                self.text.push('#');
-                self.edit(|p| p.parse_fragment(clean(fragment).as_ref()));
-            }
-            None => self.strip_opaque_path(),
-        }
-    }
-
-    /// The fragment with its `#`.
-    fn take_fragment(&mut self) -> Option<String> {
-        let start = self.fragment_start.take()?;
-        Some(self.text.split_off(start))
-    }
-
-    pub(crate) fn restore_fragment(&mut self, fragment: Option<String>) {
-        if let Some(fragment) = fragment {
-            self.fragment_start = Some(self.text.len());
-            self.text.push_str(fragment.as_str());
+            Some(fragment) => self.core.set_fragment(Some(clean(fragment).as_ref().as_bytes())),
+            None => self.core.set_fragment(None),
         }
     }
 
     pub fn set_query(&mut self, query: Option<&str>) {
-        let fragment = self.take_fragment();
-        if let Some(start) = self.query_start.take() {
-            self.text.truncate(start);
-        }
         match query {
-            Some(query) => {
-                self.query_start = Some(self.text.len());
-                self.text.push('?');
-                let kind = self.kind();
-                self.edit(|p| p.parse_query(kind, clean(query).as_ref()));
-            }
-            None => {
-                if fragment.is_none() {
-                    self.strip_opaque_path();
-                }
-            }
+            Some(query) => self.core.set_query(Some(clean(query).as_ref().as_bytes())),
+            None => self.core.set_query(None),
         }
-        self.restore_fragment(fragment);
     }
 
     /// Changes the query as a list of names and values.
@@ -381,57 +279,14 @@ impl Url {
         QueryPairs::new(self)
     }
 
-    /// Takes the fragment off, and gives where the query's text starts.
-    pub(crate) fn open_query(&mut self) -> (usize, Option<String>) {
-        let fragment = self.take_fragment();
-        let start = match self.query_start {
-            Some(start) => start,
-            None => {
-                let start = self.text.len();
-                self.query_start = Some(start);
-                self.text.push('?');
-                start
-            }
-        };
-        (start + 1, fragment)
-    }
-
-    pub(crate) fn query_text(&mut self) -> &mut String {
-        &mut self.text
-    }
-
-    pub(crate) fn take_after_path(&mut self) -> String {
-        let end = self.path_end();
-        self.text.split_off(end)
-    }
-
-    /// Puts the query and fragment back after a new path.
-    pub(crate) fn restore_after_path(&mut self, old_end: usize, after: &str) {
-        let new_end = self.text.len();
-        let moved = |i: usize| i - old_end + new_end;
-        self.query_start = self.query_start.map(moved);
-        self.fragment_start = self.fragment_start.map(moved);
-        self.text.push_str(after);
-    }
-
     pub fn set_path(&mut self, path: &str) {
-        let after = self.take_after_path();
-        let old_end = self.text.len();
-        let opaque = self.cannot_be_a_base();
-        let kind = self.kind();
-        self.text.truncate(self.path_start);
-        self.edit(|p| {
-            let cleaned = clean(path);
-            if !opaque {
-                p.parse_path_start(kind, cleaned.as_ref());
-            } else if let Some(rest) = path.strip_prefix('/') {
-                p.out.push_str("%2F");
-                p.parse_opaque_path(clean(rest).as_ref());
-            } else {
-                p.parse_opaque_path(cleaned.as_ref());
-            }
-        });
-        self.restore_after_path(old_end, after.as_str());
+        let cleaned = clean(path);
+        let bytes = cleaned.as_ref().as_bytes();
+        if self.cannot_be_a_base() {
+            self.core.set_opaque_path(bytes);
+        } else {
+            self.core.set_path(bytes);
+        }
     }
 
     /// Changes the path segment by segment, unless the URL can't be a base.
@@ -443,60 +298,33 @@ impl Url {
         Ok(PathSegmentsMut::new(self))
     }
 
-    /// Whether the URL can have a user, a password and a port.
-    fn takes_credentials(&self) -> bool {
-        self.host_end > self.host_start && self.has_host() && self.scheme() != "file"
-    }
-
+    /// Nothing but a URL with a host can have a port. An error changes nothing.
     #[allow(clippy::result_unit_err)]
     pub fn set_port(&mut self, port: Option<u16>) -> Result<(), ()> {
-        if !self.takes_credentials() {
+        if !self.core.takes_credentials() {
             return Err(());
         }
-        let port = if port == default_port(self.scheme()) {
-            None
-        } else {
-            port
-        };
-        if port != self.port {
-            self.write_port(port);
-        }
+        self.core.set_port(port);
         Ok(())
-    }
-
-    fn write_port(&mut self, port: Option<u16>) {
-        let old = self.path_start;
-        let after = self.text.split_off(old);
-        self.text.truncate(self.host_end);
-        if let Some(port) = port {
-            self.text.push(':');
-            self.text.push_str(port.to_string().as_str());
-        }
-        let new = self.text.len();
-        self.text.push_str(after.as_str());
-        let moved = |i: usize| i - old + new;
-        self.path_start = new;
-        self.query_start = self.query_start.map(moved);
-        self.fragment_start = self.fragment_start.map(moved);
-        self.port = port;
     }
 
     pub fn set_host(&mut self, host: Option<&str>) -> Result<(), ParseError> {
         if self.cannot_be_a_base() {
             return Err(ParseError::SetHostOnCannotBeABaseUrl);
         }
-        let kind = self.kind();
-        let needs_host = kind.is_special() && !kind.is_file();
+        let needs_host = self.is_special() && !self.is_file();
         let Some(host) = host else {
             if self.has_host() {
                 if needs_host {
                     return Err(ParseError::EmptyHost);
                 }
-                self.remove_host(kind);
+                self.core.remove_host();
             }
             return Ok(());
         };
-        if host.is_empty() && needs_host {
+        // Nor can a user or a port stand without a host. url 2.5.9 writes such a URL, which reads as none.
+        let is_bound = !self.username().is_empty() || self.password().is_some() || self.port().is_some();
+        if host.is_empty() && (self.is_special() || is_bound) {
             return Err(ParseError::EmptyHost);
         }
         let mut name = host;
@@ -508,57 +336,8 @@ impl Url {
                 None => {}
             }
         }
-        let parsed = if kind.is_special() {
-            Host::parse(name)?
-        } else {
-            Host::parse_opaque(name)?
-        };
-        self.write_host(parsed);
+        self.core.set_host(name.as_bytes())?;
         Ok(())
-    }
-
-    fn remove_host(&mut self, kind: SchemeKind) {
-        if self.text.len() == self.path_start {
-            self.text.push('/');
-        }
-        let old = self.path_start;
-        let new = self.scheme_end + if kind.is_file() { 3 } else { 1 };
-        let after = self.text.split_off(old);
-        self.text.truncate(new);
-        self.text.push_str(after.as_str());
-        let moved = |i: usize| i - old + new;
-        self.path_start = new;
-        self.username_end = new;
-        self.host_start = new;
-        self.host_end = new;
-        self.host = None;
-        self.port = None;
-        self.query_start = self.query_start.map(moved);
-        self.fragment_start = self.fragment_start.map(moved);
-    }
-
-    fn write_host(&mut self, host: Host<String>) {
-        let old = self.host_end;
-        let after = self.text.split_off(old);
-        self.text.truncate(self.host_start);
-        if !self.has_authority() {
-            self.text.truncate(self.scheme_end + 1);
-            self.text.push_str("//");
-            self.host_start = self.text.len();
-            self.username_end = self.host_start;
-        }
-        self.text.push_str(host.to_string().as_str());
-        let new = self.text.len();
-        self.text.push_str(after.as_str());
-        let moved = |i: usize| i - old + new;
-        self.host_end = new;
-        self.path_start = moved(self.path_start);
-        self.query_start = self.query_start.map(moved);
-        self.fragment_start = self.fragment_start.map(moved);
-        self.host = match host {
-            Host::Domain(name) if name.is_empty() => None,
-            other => Some(without_name(other)),
-        };
     }
 
     #[allow(clippy::result_unit_err)]
@@ -566,83 +345,43 @@ impl Url {
         if self.cannot_be_a_base() {
             return Err(());
         }
-        self.write_host(match address {
-            IpAddr::V4(ip) => Host::Ipv4(ip),
-            IpAddr::V6(ip) => Host::Ipv6(ip),
+        self.core.set_address(match address {
+            IpAddr::V4(ip) => core_host::Host::Ipv4(u32::from(ip)),
+            IpAddr::V6(ip) => core_host::Host::Ipv6(ip.segments()),
         });
         Ok(())
     }
 
     #[allow(clippy::result_unit_err)]
     pub fn set_username(&mut self, username: &str) -> Result<(), ()> {
-        if !self.takes_credentials() {
+        if !self.core.takes_credentials() {
             return Err(());
         }
-        let mut name = String::new();
-        encode_into(&mut name, username, Set::Userinfo);
-        let password = self.password().unwrap_or("").to_string();
-        self.write_credentials(name.as_str(), password.as_str());
+        self.core.set_username(username.as_bytes());
         Ok(())
     }
 
     #[allow(clippy::result_unit_err)]
     pub fn set_password(&mut self, password: Option<&str>) -> Result<(), ()> {
-        if !self.takes_credentials() {
+        if !self.core.takes_credentials() {
             return Err(());
         }
-        let mut escaped = String::new();
-        encode_into(&mut escaped, password.unwrap_or(""), Set::Userinfo);
-        let name = self.username().to_string();
-        self.write_credentials(name.as_str(), escaped.as_str());
+        self.core.set_password(password.unwrap_or("").as_bytes());
         Ok(())
     }
 
-    /// Both are escaped already.
-    fn write_credentials(&mut self, name: &str, password: &str) {
-        let old = self.host_start;
-        let after = self.text.split_off(old);
-        self.text.truncate(self.scheme_end + 3);
-        self.text.push_str(name);
-        self.username_end = self.text.len();
-        if !password.is_empty() {
-            self.text.push(':');
-            self.text.push_str(password);
-        }
-        if self.text.len() > self.scheme_end + 3 {
-            self.text.push('@');
-        }
-        let new = self.text.len();
-        self.text.push_str(after.as_str());
-        self.shift(old, old, new);
-    }
-
+    /// Only a special scheme can take a special one's place. `quirks::set_protocol` can also give a URL
+    /// that has a host the scheme `file`.
     #[allow(clippy::result_unit_err)]
     pub fn set_scheme(&mut self, scheme: &str) -> Result<(), ()> {
-        let mut parser = Parser::new(String::new(), Context::Setter);
-        let cleaned = clean(scheme);
-        let Some(rest) = parser.parse_scheme(cleaned.as_ref()) else {
-            return Err(());
-        };
-        let (new_kind, old_kind) = (SchemeKind::of(parser.out.as_str()), self.kind());
-        if new_kind.is_special() != old_kind.is_special()
-            || (new_kind.is_file() && self.has_authority())
-            || !rest.is_empty()
-            || (!self.has_host() && new_kind.is_special())
-        {
+        if self.has_authority() && clean(scheme).eq_ignore_ascii_case("file") {
             return Err(());
         }
-        let old = self.scheme_end;
-        let after = self.text.split_off(old);
-        self.text = parser.out;
-        let new = self.text.len();
-        self.text.push_str(after.as_str());
-        self.scheme_end = new;
-        self.username_end = self.username_end - old + new;
-        self.shift(old, old, new);
-        // The port may be the new scheme's own.
-        let port = self.port;
-        let _ = self.set_port(port);
-        Ok(())
+        self.change_scheme(scheme)
+    }
+
+    pub(crate) fn change_scheme(&mut self, scheme: &str) -> Result<(), ()> {
+        if self.core.set_scheme(clean(scheme).as_ref().as_bytes()) { Ok(()) } else { Err(()) }
     }
 }
 
@@ -664,13 +403,13 @@ impl TryFrom<&str> for Url {
 
 impl From<Url> for String {
     fn from(url: Url) -> String {
-        url.text
+        url.into_string()
     }
 }
 
 impl fmt::Display for Url {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        fmt::Display::fmt(self.text.as_str(), f)
+        fmt::Display::fmt(self.as_str(), f)
     }
 }
 
@@ -693,7 +432,7 @@ impl fmt::Debug for Url {
 // Two URLs are equal if their texts are.
 impl PartialEq for Url {
     fn eq(&self, other: &Url) -> bool {
-        self.text == other.text
+        self.as_str() == other.as_str()
     }
 }
 
@@ -707,18 +446,18 @@ impl PartialOrd for Url {
 
 impl Ord for Url {
     fn cmp(&self, other: &Url) -> Ordering {
-        self.text.cmp(&other.text)
+        self.as_str().cmp(other.as_str())
     }
 }
 
 impl Hash for Url {
     fn hash<H: Hasher>(&self, state: &mut H) {
-        self.text.hash(state);
+        self.as_str().hash(state);
     }
 }
 
 impl AsRef<str> for Url {
     fn as_ref(&self) -> &str {
-        self.text.as_str()
+        self.as_str()
     }
 }

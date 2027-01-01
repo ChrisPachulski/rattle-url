@@ -1,0 +1,179 @@
+//! `application/x-www-form-urlencoded` text, on bytes.
+
+use crate::percent::{decode, hex};
+use crate::text::append;
+
+/// Where `byte` stands first, or the end.
+#[total]
+pub fn find(input: &[u8], byte: u8) -> usize
+    ensures inside { result ≤ length input.now }
+    ensures before { take result input.now ≡ specs.before byte input.now }
+    ensures after { drop (result + 1) input.now ≡ specs.after byte input.now }
+{
+    let mut i = 0;
+    while i < input.len() {
+        if input[i] == byte {
+            return i;
+        }
+        i += 1;
+    }
+    i
+}
+
+/// What follows the byte at `end`, or nothing.
+#[total]
+fn past(input: &[u8], end: usize) -> &[u8]
+    requires { end ≤ length input.now }
+    ensures value { result.now ≡ drop (end + 1) input.now }
+    ensures shorter { 0 < length input.now → length result.now < length input.now }
+{
+    if end < input.len() { &input[end + 1..] } else { &[] }
+}
+
+#[derive(Clone, Copy)]
+pub struct Pair<'a> {
+    /// Still encoded.
+    pub name: &'a [u8],
+    pub value: &'a [u8],
+    /// What follows the pair.
+    pub rest: &'a [u8],
+}
+
+/// The first pair of a form. Empty pieces between `&`s are skipped.
+#[total]
+pub fn next_pair(input: &[u8]) -> Option<Pair<'_>>
+    ensures parses {
+        elim result [
+          | None ↦ specs.parse input.now ≡ []
+          | Some pair ↦ specs.parse input.now
+                ≡ (specs.decode true pair.name.now, specs.decode true pair.value.now) ∷ specs.parse pair.rest.now
+        ]
+    }
+    ensures shorter {
+        elim result [ None ↦ ⊤ | Some pair ↦ length pair.rest.now < length input.now ]
+    }
+{
+    let mut left = input;
+    while left.len() > 0 {
+        let end = find(left, 38);
+        let piece = &left[..end];
+        let rest = past(left, end);
+        if piece.len() > 0 {
+            let equals = find(piece, 61);
+            return Some(Pair { name: &piece[..equals], value: past(piece, equals), rest });
+        }
+        left = rest;
+    }
+    None
+}
+
+/// All pairs of a form, decoded: the parser of the URL Standard, before it reads the bytes as UTF-8.
+#[total]
+pub fn parse(input: &[u8]) -> Vec<(Vec<u8>, Vec<u8>)>
+    ensures { result ≡ specs.parse input.now }
+{
+    let mut pairs = Vec::new();
+    let mut left = input;
+    while let Some(pair) = next_pair(left) {
+        pairs.push((decode(pair.name, true), decode(pair.value, true)));
+        left = pair.rest;
+    }
+    pairs
+}
+
+/// Whether a form leaves `byte` as it is.
+#[total]
+pub fn stays(byte: u8) -> bool
+    ensures { result ≡ specs.stays byte }
+{
+    (byte >= 97 && byte <= 122)
+        || (byte >= 65 && byte <= 90)
+        || (byte >= 48 && byte <= 57)
+        || byte == 42
+        || byte == 45
+        || byte == 46
+        || byte == 95
+}
+
+/// Appends `x` as a form writes it.
+#[total]
+fn encode_byte(out: &mut Vec<u8>, x: u8)
+    ensures { out.new ≡ out.old ++ specs.form_byte x }
+{
+    if stays(x) {
+        out.push(x);
+    } else if x == 32 {
+        out.push(43);
+    } else {
+        out.push(37);
+        out.push(hex(x / 16));
+        out.push(hex(x % 16));
+    }
+}
+
+/// Appends `input` as a form writes it. Decoding gives it back.
+#[total]
+pub fn encode(out: &mut Vec<u8>, input: &[u8])
+    ensures text { out.new ≡ out.old ++ specs.form_encode input.now }
+    ensures ascii { specs.is_ascii out.old ≡ true → specs.is_ascii out.new ≡ true }
+    ensures round_trip { specs.decode true (specs.form_encode input.now) ≡ input.now }
+{
+    let mut i = 0;
+    while i < input.len() {
+        let end = kept_end(input, i);
+        append(out, input, i, end);
+        i = end;
+        if end < input.len() {
+            encode_byte(out, input[end]);
+            i = end + 1;
+        }
+    }
+}
+
+/// Where the run of bytes from `i` that a form leaves as they are ends.
+#[total]
+fn kept_end(input: &[u8], i: usize) -> usize
+    requires { i ≤ length input.now }
+    ensures inside { (i ≤ result) × (result ≤ length input.now) }
+    ensures run {
+        specs.form_encode (drop i input.now)
+            ≡ drop i (take result input.now) ++ specs.form_encode (drop result input.now)
+    }
+{
+    let mut end = i;
+    while end < input.len() {
+        if !stays(input[end]) {
+            return end;
+        }
+        end += 1;
+    }
+    end
+}
+
+/// Appends a name and its value.
+#[total]
+fn encode_pair(out: &mut Vec<u8>, name: &[u8], value: &[u8])
+    ensures { out.new ≡ out.old ++ specs.pair_text (name.now, value.now) }
+{
+    encode(out, name);
+    out.push(61);
+    encode(out, value);
+}
+
+/// The text of a form with these pairs. Parsing it gives them back.
+#[total]
+pub fn serialize(pairs: &[(Vec<u8>, Vec<u8>)]) -> Vec<u8>
+    ensures text { result ≡ specs.write pairs.now }
+    ensures round_trip { specs.parse result ≡ pairs.now }
+{
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < pairs.len() {
+        if i > 0 {
+            out.push(38);
+        }
+        encode_pair(&mut out, &pairs[i].0, &pairs[i].1);
+        i += 1;
+    }
+    out
+}

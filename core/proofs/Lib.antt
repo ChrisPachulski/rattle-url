@@ -1,0 +1,185 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Rattle.core.specs.Lemmas.Auto use with_elements
+from Rattle.rattle_url_core.crate.needs use
+    form-encode-returns-clause-round_trip-goal, form-find-loop-i-preserved-goal,
+    form-next_pair-returns-then-len-gt0-clause-parses-goal, percent-unit-returns-then-len-le2-clause-gives-goal,
+    percent-encode-returns-clause-round_trip-goal,
+    percent-encode-returns-clause-ascii-goal, percent-plain_end-loop-end-preserved-goal,
+    percent-literal_end-loop-end-preserved-goal, form-encode-returns-clause-ascii-goal, form-kept_end-loop-end-preserved-goal, sets-table-returns-goal, text-append-returns-clause-moved-goal, text-part-returns-clause-picked-goal,
+    url-impl-Url-push_pair-invariant_of-self-goal, url-impl-Url-set_opaque_path-invariant_of-self-goal,
+    form-serialize-loop-i-preserved-goal, form-serialize-returns-clause-round_trip-goal, form-serialize-returns-clause-text-goal
+from Rattle.rattle_url_core.crate.proofs.Sets use covers-by
+from Rattle.rattle_url_core.specs use is_ascii, decode, encode, form_encode, parse, write
+from Rattle.rattle_url_core.crate.proofs.Ascii use ascii-append, ascii-drop, ascii-encode, ascii-form_encode, ascii-take, ascii-utf8, kept-append, kept-at, kept-take, kept-trans, moved-at, picked-at
+from Rattle.rattle_url_core.crate.proofs.Form use find-step, parse-piece, parse-write, write-first, write-later
+from Rattle.rattle_url_core.crate.proofs.Percent use
+    at-or, decode-encode, decode-form_encode, decode-plain, encode-plain, form-plain, run-step, unit-short-percent
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_drop, at_end
+from native.List use length-append, take-length
+from native.List use drop_of_length-le, length-drop, length-take_of_le, take_of_length-le
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,
+    swap_permutes, take_next
+from native.List use
+    elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths, replicate, set
+from std.List use Perm, append-nil, append_assoc, map, reverse
+use std.List.Perm
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub mod Ascii
+pub mod Form
+pub mod Percent
+pub mod Sets
+
+pub ruleset default_tactic = (with_elements, append-nil, append_assoc, drop_next, take_next, drop_of_length-le,
+    ascii-append, ascii-take, ascii-drop, ascii-utf8, kept-append, kept-at, kept-take, kept-trans,
+    at_front, at_back, at_take, at_drop, at_end)
+
+pub percent-encode-returns-clause-round_trip {𝓁} : percent-encode-returns-clause-round_trip-goal {𝓁}
+percent-encode-returns-clause-round_trip known marked = decode-encode _ _ marked known.ranges.input-items
+
+pub form-encode-returns-clause-round_trip {𝓁} : form-encode-returns-clause-round_trip-goal {𝓁}
+form-encode-returns-clause-round_trip known = decode-form_encode _ known.ranges.input-items
+
+pub form-find-loop-i-preserved {𝓁} : form-find-loop-i-preserved-goal {𝓁}
+form-find-loop-i-preserved known =
+  let step = find-step known.args.byte known.args.input.now known.loop-i.i known.element-input.is known.if-input-byte.is in
+  rw known.i.is (let inside : known.loop-i.i + 1 ≤ length known.args.input.now = grind_qf in inside, step.0 ∙ known.loop-i.invariant.1, step.1 ∙ known.loop-i.invariant.2)
+
+pub form-next_pair-returns-then-len-gt0-clause-parses {𝓁} : form-next_pair-returns-then-len-gt0-clause-parses-goal {𝓁}
+form-next_pair-returns-then-len-gt0-clause-parses known =
+  let left = known.loop-left.left.now in
+  let piece = known.index-piece.result.now in
+  let cut : piece ≡ take known.find-end.result left = grind_qf in
+  let name : known.index.result.now ≡ take known.find-equals.result piece = grind_qf in
+  sym known.loop-left.invariant.0
+    ∙ parse-piece left piece known.index.result.now known.past.result.now known.past-rest.result.now
+        grind_qf (cut ∙ known.find-end.ensures.before) (known.past-rest.ensures.value ∙ known.find-end.ensures.after)
+        (name ∙ known.find-equals.ensures.before) (known.past.ensures.value ∙ known.find-equals.ensures.after)
+
+pub percent-unit-returns-then-len-le2-clause-gives {𝓁} : percent-unit-returns-then-len-le2-clause-gives-goal {𝓁}
+percent-unit-returns-then-len-le2-clause-gives known =
+  unit-short-percent known.args.plus_is_space known.args.input.now known.args.i
+    (grind_qf (known.element-input.is, known.if-x-ne37.is)) grind_qf
+
+pub percent-encode-returns-clause-ascii {𝓁} : percent-encode-returns-clause-ascii-goal {𝓁}
+percent-encode-returns-clause-ascii known covers before =
+  let input = known.args.input.now in
+  let none : drop known.loop-i.i input ≡ [] = drop_of_length-le input grind_qf in
+  let text : known.args.out.new ≡ known.args.out.old ++ encode known.args.escaped.now input =
+    let start : known.loop-i.out ++ encode known.args.escaped.now (drop known.loop-i.i input) ≡ known.loop-i.out =
+      ap (λ r. known.loop-i.out ++ encode known.args.escaped.now r) none ∙ append-nil known.loop-i.out in
+    grind_qf (start, known.loop-i.invariant) in
+  rw (text, ascii-append known.args.out.old (encode known.args.escaped.now input), before,
+    ascii-encode known.args.escaped.now input covers known.ranges.input-items) refl
+
+pub form-encode-returns-clause-ascii {𝓁} : form-encode-returns-clause-ascii-goal {𝓁}
+form-encode-returns-clause-ascii known before =
+  let input = known.args.input.now in
+  let none : drop known.loop-i.i input ≡ [] = drop_of_length-le input grind_qf in
+  let text : known.args.out.new ≡ known.args.out.old ++ form_encode input =
+    let start : known.loop-i.out ++ form_encode (drop known.loop-i.i input) ≡ known.loop-i.out =
+      ap (λ r. known.loop-i.out ++ form_encode r) none ∙ append-nil known.loop-i.out in
+    grind_qf (start, known.loop-i.invariant) in
+  rw (text, ascii-append known.args.out.old (form_encode input), before,
+    ascii-form_encode input known.ranges.input-items) refl
+
+pub sets-table-returns {𝓁} : sets-table-returns-goal {𝓁}
+unfolding replicate
+sets-table-returns known = elim known.match-set.branch [
+    inl way ↦ covers-by known.match-set.value.now (rw way.value-is refl)
+  | inr (inl way) ↦ covers-by known.match-set.value.now (rw way.value-is refl)
+  | inr (inr (inl way)) ↦ covers-by known.match-set.value.now (rw way.value-is refl)
+  | inr (inr (inr (inl way))) ↦ covers-by known.match-set.value.now (rw way.value-is refl)
+  | inr (inr (inr (inr (inl way)))) ↦ covers-by known.match-set.value.now (rw way.value-is refl)
+  | inr (inr (inr (inr (inr (inl way))))) ↦ covers-by known.match-set.value.now (rw way.value-is refl)
+  | inr (inr (inr (inr (inr (inr (inl way)))))) ↦ covers-by known.match-set.value.now (rw way.value-is refl)
+  | inr (inr (inr (inr (inr (inr (inr way)))))) ↦ covers-by known.match-set.value.now (rw way.value-is refl) ]
+
+pub form-serialize-loop-i-preserved {𝓁} : form-serialize-loop-i-preserved-goal {𝓁}
+form-serialize-loop-i-preserved known =
+  let here = known.element-pairs.is in
+  let inside : known.loop-i.i + 1 ≤ length known.args.pairs.now = grind_qf in
+  rw known.i.is (inside, elim known.if-i-gt0.branch [
+      inl way ↦ grind (append_assoc, write-later known.args.pairs.now known.loop-i.i here way.if-i-gt0.is)
+    | inr way ↦ grind (write-first known.args.pairs.now known.loop-i.i here way.if-i-gt0.is) ])
+
+pub form-serialize-returns-clause-text {𝓁} : form-serialize-returns-clause-text-goal {𝓁}
+form-serialize-returns-clause-text known =
+  known.loop-i.invariant.1 ∙ ap write (take_of_length-le known.args.pairs.now grind_qf)
+
+pub form-serialize-returns-clause-round_trip {𝓁} : form-serialize-returns-clause-round_trip-goal {𝓁}
+form-serialize-returns-clause-round_trip known =
+  ap parse (known.loop-i.invariant.1 ∙ ap write (take_of_length-le known.args.pairs.now grind_qf))
+    ∙ parse-write known.args.pairs.now (λ i pair found.
+        ( (known.ranges.pairs-items-field-0-facts i pair found).1
+        , (known.ranges.pairs-items-field-1-facts i pair found).1 ))
+
+pub percent-plain_end-loop-end-preserved {𝓁} : percent-plain_end-loop-end-preserved-goal {𝓁}
+percent-plain_end-loop-end-preserved known =
+  let input = known.args.input.now in
+  let (one, two, three) = known.loop-end.invariant in
+  let here : get_elem? input known.loop-end.end ≡ Some known.element-input.value = known.element-input.is in
+  let plain : get_or known.args.escaped.now known.element-input.value true ≡ false =
+    at-or known.args.escaped.now known.element-input.value true known.element-escaped.is ∙ grind_qf in
+  let inside : known.loop-end.end + 1 ≤ length input = omega (at_bound input known.loop-end.end here) in
+  rw known.end.is (omega one, inside, run-step (encode known.args.escaped.now) input known.args.i known.loop-end.end one here
+    (encode-plain known.args.escaped.now input known.loop-end.end here plain) three)
+
+pub percent-literal_end-loop-end-preserved {𝓁} : percent-literal_end-loop-end-preserved-goal {𝓁}
+percent-literal_end-loop-end-preserved known =
+  let input = known.args.input.now in
+  let (one, two, three) = known.loop-end.invariant in
+  let here : get_elem? input known.loop-end.end ≡ Some known.element-input.value = known.element-input.is in
+  let inside : known.loop-end.end + 1 ≤ length input = omega (at_bound input known.loop-end.end here) in
+  let other : known.element-input.value ≢ 37 = grind_qf in
+  let kept : ¬ ((known.element-input.value ≡ 43) × (known.args.plus_is_space ≡ true)) = λ both. grind_qf in
+  rw known.end.is (omega one, inside, run-step (decode known.args.plus_is_space) input known.args.i known.loop-end.end one here
+    (decode-plain known.args.plus_is_space input known.loop-end.end here other kept) three)
+
+pub form-kept_end-loop-end-preserved {𝓁} : form-kept_end-loop-end-preserved-goal {𝓁}
+form-kept_end-loop-end-preserved known =
+  let input = known.args.input.now in
+  let (one, two, three) = known.loop-end.invariant in
+  let here : get_elem? input known.loop-end.end ≡ Some known.element-input.value = known.element-input.is in
+  let inside : known.loop-end.end + 1 ≤ length input = omega (at_bound input known.loop-end.end here) in
+  rw known.end.is (omega one, inside, run-step form_encode input known.args.i known.loop-end.end one here
+    (form-plain input known.loop-end.end here grind_qf) three)
+
+pub text-append-returns-clause-moved {𝓁} : text-append-returns-clause-moved-goal {𝓁}
+text-append-returns-clause-moved known i x after before found =
+  let text : known.args.out.new ≡ known.args.out.old ++ drop known.args.start (take known.args.end known.args.text.now) =
+    grind (with_elements) in
+  rw text (moved-at known.args.out.old known.args.text.now known.args.start known.args.end i after before found)
+
+pub text-part-returns-clause-picked {𝓁} : text-part-returns-clause-picked-goal {𝓁}
+text-part-returns-clause-picked known i x after before found =
+  let text : known.borrow-append.new ≡ drop known.args.start (take known.args.end known.args.text.now) = grind_qf in
+  rw text (picked-at known.args.text.now known.args.start known.args.end i after before found)
+
+pub url-impl-Url-push_pair-invariant_of-self {𝓁} : url-impl-Url-push_pair-invariant_of-self-goal {𝓁}
+url-impl-Url-push_pair-invariant_of-self known =
+  let front = known.after-match-value.self-text in
+  let back = known.part-after.result in
+  let text : known.borrow-append.new ≡ front ++ back = grind (with_elements, take-length) in
+  let (colon, mark, inside, ascii) = known.prove-4 in
+  let late : is_ascii back ≡ true = grind_qf in
+  let colon_in : known.args.self.old.scheme_end < length front = at_bound front known.args.self.old.scheme_end colon in
+  rw (text, known.len-query_end.ensures.value) record {
+    ascii = rw (ascii-append front back, ascii, late) refl;
+    marks =
+      ( at_front front back known.args.self.old.scheme_end colon_in ∙ colon
+      , (λ _. at_front front back known.args.self.old.path_end inside ∙ mark)
+      , (λ more. at_back front back (length front) 0 (sym (let e : length front + 0 ≡ length front = omega in e))
+          ∙ known.prove (omega (length-append front back, more))) );
+    ordered = rw (length-append front back) grind_qf }
+
+pub url-impl-Url-set_opaque_path-invariant_of-self {𝓁} : url-impl-Url-set_opaque_path-invariant_of-self-goal {𝓁}
+url-impl-Url-set_opaque_path-invariant_of-self known = record { ascii = grind_qf; marks = grind_qf; ordered = grind_qf }

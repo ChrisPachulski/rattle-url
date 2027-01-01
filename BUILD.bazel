@@ -4,7 +4,10 @@ rattle_library(
     name = "rattle_url",
     const_eval = True,
     visibility = ["//visibility:public"],
-    deps = ["@rattle//library/std"],
+    deps = [
+        "//core:rattle_url_core",
+        "@rattle//library/std",
+    ],
 )
 
 # Runs the crate's #[test] functions.

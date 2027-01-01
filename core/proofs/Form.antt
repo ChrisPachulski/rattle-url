@@ -1,0 +1,181 @@
+-- The form parser.
+
+from Rattle.rattle_url_core.specs use
+    after, before, decode, escape, form_byte, form_encode, hex, onto_first, pair_text, pairs, parse, split, stays, write
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,
+    swap_permutes, take_next
+from native.List use
+    elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths, replicate, set
+from std.List use Perm, append-nil, append_assoc, map, reverse
+use std.List.Perm
+from native.List use length-take_of_le
+from std.Path use ap, subst, sym, ◌∙◌
+
+from Rattle.rattle_url_core.crate.proofs.Percent use Bytes, bytes-tail, decode-form_encode
+
+pub before-skip : (mark x : ℕ) (rest : List ℕ) → x ≢ mark → before mark (x ∷ rest) ≡ x ∷ before mark rest
+before-skip mark x rest other = let no : eqb x mark ≡ false = grind in rw no refl
+
+pub after-skip : (mark x : ℕ) (rest : List ℕ) → x ≢ mark → after mark (x ∷ rest) ≡ after mark rest
+after-skip mark x rest other = let no : eqb x mark ≡ false = grind in rw no refl
+
+pub before-here : (mark : ℕ) (rest : List ℕ) → before mark (mark ∷ rest) ≡ []
+before-here mark rest = let yes : eqb mark mark ≡ true = grind in rw yes refl
+
+pub after-here : (mark : ℕ) (rest : List ℕ) → after mark (mark ∷ rest) ≡ rest
+after-here mark rest = let yes : eqb mark mark ≡ true = grind in rw yes refl
+
+-- The pieces after the first are those of what follows the mark, or none.
+pub split-first : (mark : ℕ) (xs : List ℕ)
+    → (rest : List (List ℕ)) × (split mark xs ≡ before mark xs ∷ rest) × (pairs rest ≡ pairs (split mark (after mark xs)))
+split-first mark [] = ([], refl, refl)
+split-first mark (x ∷ xs) = by (eqb x mark) refl (split-first mark xs)
+  where
+    Goal : Type 0
+    Goal = (rest : List (List ℕ)) × (split mark (x ∷ xs) ≡ before mark (x ∷ xs) ∷ rest)
+        × (pairs rest ≡ pairs (split mark (after mark (x ∷ xs))))
+    by : (c : Bool) → eqb x mark ≡ c
+        → (rest : List (List ℕ)) × (split mark xs ≡ before mark xs ∷ rest) × (pairs rest ≡ pairs (split mark (after mark xs)))
+        → (rest : List (List ℕ)) × (split mark (x ∷ xs) ≡ before mark (x ∷ xs) ∷ rest)
+            × (pairs rest ≡ pairs (split mark (after mark (x ∷ xs))))
+    by true e _ = (split mark xs, rw e refl, rw e refl)
+    by false e (rest, one, two) = (rest, rw (e, one) refl, rw e two)
+
+pub parse-empty : (xs : List ℕ) → before 38 xs ≡ [] → parse xs ≡ parse (after 38 xs)
+parse-empty xs none =
+  let (rest, one, two) = split-first 38 xs in
+  ap pairs (one ∙ ap (λ p. p ∷ rest) none) ∙ two
+
+pub parse-pair : (xs : List ℕ) (x : ℕ) (piece : List ℕ) → before 38 xs ≡ x ∷ piece
+    → parse xs ≡ (decode true (before 61 (x ∷ piece)), decode true (after 61 (x ∷ piece))) ∷ parse (after 38 xs)
+parse-pair xs x piece some =
+  let (rest, one, two) = split-first 38 xs in
+  ap pairs (one ∙ ap (λ p. p ∷ rest) some)
+    ∙ ap (λ r. (decode true (before 61 (x ∷ piece)), decode true (after 61 (x ∷ piece))) ∷ r) two
+
+-- ---- Searching for a mark
+
+pub find-step : (mark : ℕ) (input : List ℕ) (i : ℕ) {x : ℕ} → get_elem? input i ≡ Some x → ¬ (x ≡ mark)
+    → (take (i + 1) input ++ before mark (drop (i + 1) input) ≡ take i input ++ before mark (drop i input))
+      × (after mark (drop (i + 1) input) ≡ after mark (drop i input))
+find-step mark input i {x} here other =
+  ( rw (take_next input i here, drop_next input i here, before-skip mark x (drop (i + 1) input) other)
+      (append_assoc (take i input) [ x ] (before mark (drop (i + 1) input)))
+  , rw (drop_next input i here) (sym (after-skip mark x (drop (i + 1) input) other)) )
+
+-- The pair of a piece that isn't empty.
+pub parse-piece : (xs piece name value rest : List ℕ) → 0 < length piece
+    → piece ≡ before 38 xs → rest ≡ after 38 xs → name ≡ before 61 piece → value ≡ after 61 piece
+    → parse xs ≡ (decode true name, decode true value) ∷ parse rest
+parse-piece xs [] name value rest some _ _ _ _ = absurd omega
+parse-piece xs (x ∷ piece) name value rest some one two three four =
+  parse-pair xs x piece (sym one) ∙ rw (two, three, four) refl
+
+-- ---- Writing pairs and parsing them again
+
+abbrev pub lacks : ℕ → List ℕ → Bool
+lacks _ [] = true
+lacks mark (x ∷ rest) = not (eqb x mark) && lacks mark rest
+
+pub lacks-append : (mark : ℕ) (xs ys : List ℕ) → lacks mark (xs ++ ys) ≡ (lacks mark xs && lacks mark ys)
+lacks-append mark [] ys = refl
+lacks-append mark (x ∷ xs) ys = grind (lacks-append mark xs ys)
+
+pub lacks-head : (mark x : ℕ) (xs : List ℕ) → lacks mark (x ∷ xs) ≡ true → (x ≢ mark) × (lacks mark xs ≡ true)
+lacks-head mark x xs none = (grind, grind)
+
+pub before-mark : (mark : ℕ) (xs ys : List ℕ) → lacks mark xs ≡ true
+    → (before mark (xs ++ mark ∷ ys) ≡ xs) × (after mark (xs ++ mark ∷ ys) ≡ ys)
+before-mark mark [] ys none = (before-here mark ys, after-here mark ys)
+before-mark mark (x ∷ xs) ys none =
+  let (other, later) = lacks-head mark x xs none in
+  let (one, two) = before-mark mark xs ys later in
+  ( before-skip mark x (xs ++ mark ∷ ys) other ∙ ap (λ r. x ∷ r) one
+  , after-skip mark x (xs ++ mark ∷ ys) other ∙ two )
+
+pub before-none : (mark : ℕ) (xs : List ℕ) → lacks mark xs ≡ true → (before mark xs ≡ xs) × (after mark xs ≡ [])
+before-none mark [] none = (refl, refl)
+before-none mark (x ∷ xs) none =
+  let (other, later) = lacks-head mark x xs none in
+  let (one, two) = before-none mark xs later in
+  (before-skip mark x xs other ∙ ap (λ r. x ∷ r) one, after-skip mark x xs other ∙ two)
+
+-- Neither `&` nor `=`.
+abbrev pub IsMark : ℕ → Type 0
+IsMark mark = (mark ≡ 38) ⊎ (mark ≡ 61)
+
+pub hex-lacks : (mark d : ℕ) → IsMark mark → d < 16 → eqb (hex d) mark ≡ false
+hex-lacks mark d is small = grind
+
+pub lacks-form_byte : (mark x : ℕ) → IsMark mark → x < 256 → lacks mark (form_byte x) ≡ true
+lacks-form_byte mark x is small = by (stays x) (eqb x 32) refl refl
+  where
+    by : (c d : Bool) → stays x ≡ c → eqb x 32 ≡ d → lacks mark (form_byte x) ≡ true
+    by true d e _ = let no : eqb x mark ≡ false = grind in rw (e, no) refl
+    by false true e f = let no : eqb 43 mark ≡ false = grind in rw (e, f, no) refl
+    by false false e f =
+      let first : eqb 37 mark ≡ false = grind in
+      rw (e, f, first, hex-lacks mark (x / 16) is omega, hex-lacks mark (x % 16) is omega) refl
+
+pub lacks-form_encode : (mark : ℕ) (xs : List ℕ) → IsMark mark → Bytes xs → lacks mark (form_encode xs) ≡ true
+lacks-form_encode mark [] is bytes = refl
+lacks-form_encode mark (x ∷ xs) is bytes =
+  rw (lacks-append mark (form_byte x) (form_encode xs), lacks-form_byte mark x is (bytes 0 x refl),
+    lacks-form_encode mark xs is (bytes-tail bytes)) refl
+
+pub lacks-pair : (name value : List ℕ) → Bytes name → Bytes value → lacks 38 (pair_text (name, value)) ≡ true
+lacks-pair name value one two =
+  rw (lacks-append 38 (form_encode name) (61 ∷ form_encode value), lacks-form_encode 38 name (inl refl) one,
+    lacks-form_encode 38 value (inl refl) two) refl
+
+-- A pair's text is never empty, and reads as that pair.
+pub parse-written : (xs name value rest : List ℕ) → Bytes name → Bytes value
+    → before 38 xs ≡ pair_text (name, value) → after 38 xs ≡ rest → parse xs ≡ (name, value) ∷ parse rest
+parse-written xs name value rest one two cut left =
+  let (front, back) = before-mark 61 (form_encode name) (form_encode value) (lacks-form_encode 61 name (inr refl) one) in
+  let some : 0 < length (pair_text (name, value)) = grind (lengths) in
+  parse-piece xs (pair_text (name, value)) (form_encode name) (form_encode value) rest some
+      (sym cut) (sym left) (sym front) (sym back)
+    ∙ rw (decode-form_encode name one, decode-form_encode value two) refl
+
+abbrev pub AreBytes : List (List ℕ × List ℕ) → Type 0
+AreBytes all = (i : ℕ) (pair : List ℕ × List ℕ) → get_elem? all i ≡ Some pair → Bytes pair.0 × Bytes pair.1
+
+pub parse-write : (all : List (List ℕ × List ℕ)) → AreBytes all → parse (write all) ≡ all
+parse-write [] bytes = refl
+parse-write (pair ∷ []) bytes =
+  let (one, two) = bytes 0 pair refl in
+  let (front, back) = before-none 38 (pair_text pair) (lacks-pair pair.0 pair.1 one two) in
+  parse-written (pair_text pair) pair.0 pair.1 [] one two front back
+parse-write (pair ∷ next ∷ rest) bytes =
+  let (one, two) = bytes 0 pair refl in
+  let (front, back) = before-mark 38 (pair_text pair) (write (next ∷ rest)) (lacks-pair pair.0 pair.1 one two) in
+  parse-written (pair_text pair ++ 38 ∷ write (next ∷ rest)) pair.0 pair.1 (write (next ∷ rest)) one two front back
+    ∙ ap (λ r. pair ∷ r) (parse-write (next ∷ rest) (λ i it found. bytes (suc i) it found))
+
+-- Writing one more pair at the end.
+pub write-next : (all : List (List ℕ × List ℕ)) (pair : List ℕ × List ℕ) → 0 < length all
+    → write (all ++ [ pair ]) ≡ write all ++ 38 ∷ pair_text pair
+write-next [] pair some = absurd omega
+write-next (one ∷ []) pair some = refl
+write-next (one ∷ next ∷ rest) pair some =
+  ap (λ r. pair_text one ++ 38 ∷ r) (write-next (next ∷ rest) pair omega)
+    ∙ sym (append_assoc (pair_text one) (38 ∷ write (next ∷ rest)) (38 ∷ pair_text pair))
+
+pub write-first : (all : List (List ℕ × List ℕ)) (i : ℕ) {pair : List ℕ × List ℕ} → get_elem? all i ≡ Some pair → i ≤ 0
+    → (take i all ≡ []) × (write (take (i + 1) all) ≡ pair_text pair)
+write-first all zero {pair} here none = (refl, rw (take_next all 0 here) refl)
+write-first all (suc i) here none = absurd omega
+
+pub write-later : (all : List (List ℕ × List ℕ)) (i : ℕ) {pair : List ℕ × List ℕ} → get_elem? all i ≡ Some pair → 0 < i
+    → write (take (i + 1) all) ≡ write (take i all) ++ 38 ∷ pair_text pair
+write-later all i {pair} here some =
+  let inside : i < length all = at_bound all i here in
+  let size : length (take i all) ≡ i = length-take_of_le i all omega in
+  rw (take_next all i here) (write-next (take i all) pair (omega (size)))

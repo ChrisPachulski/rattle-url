@@ -1,0 +1,175 @@
+-- Percent-encoding and its inverse.
+
+from Rattle.rattle_url_core.specs use
+    decode, digit, encode, escape, escaped, form_encode, hex, literal, pair_of, stays, within
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,
+    swap_permutes, take_next
+from native.List use
+    elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths, replicate, set
+from std.List use Perm, append-nil, append_assoc, map, reverse
+use std.List.Perm
+from native.List use drop-append_of_le, length-drop, length-take_of_le
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- Every item is a byte.
+abbrev pub Bytes : List ℕ → Type 0
+Bytes xs = (i x : ℕ) → get_elem? xs i ≡ Some x → x < 256
+
+pub digit-hex : (d : ℕ) → d < 16 → digit (hex d) ≡ Some d
+digit-hex d small = grind
+
+pub decode-escape : (plus : Bool) (x : ℕ) (rest : List ℕ) → x < 256
+    → decode plus (escape x ++ rest) ≡ x ∷ decode plus rest
+decode-escape plus x rest small =
+  let high : digit (hex (x / 16)) ≡ Some (x / 16) = digit-hex (x / 16) omega in
+  let low : digit (hex (x % 16)) ≡ Some (x % 16) = digit-hex (x % 16) omega in
+  let both : escaped 37 (hex (x / 16)) (hex (x % 16)) ≡ Some (x / 16 * 16 + x % 16) = rw (high, low) refl in
+  let whole : x / 16 * 16 + x % 16 ≡ x = omega in
+  rw both (ap (λ n. n ∷ decode plus rest) whole)
+
+-- Only a percent sign can start an escape.
+pub decode-other : (plus : Bool) (x : ℕ) (rest : List ℕ) → x ≢ 37
+    → decode plus (x ∷ rest) ≡ literal plus x ∷ decode plus rest
+decode-other plus x [] other = refl
+decode-other plus x (a ∷ []) other = refl
+decode-other plus x (a ∷ b ∷ rest) other =
+  let no : eqb x 37 ≡ false = grind in
+  rw no refl
+
+pub decode-short : (plus : Bool) (x : ℕ) (rest : List ℕ) → length rest ≤ 1
+    → decode plus (x ∷ rest) ≡ literal plus x ∷ decode plus rest
+decode-short plus x [] short = refl
+decode-short plus x (a ∷ []) short = refl
+decode-short plus x (a ∷ b ∷ rest) short = absurd omega
+
+pub decode-none : (plus : Bool) (x a b : ℕ) (rest : List ℕ) → pair_of (digit a) (digit b) ≡ None
+    → decode plus (x ∷ a ∷ b ∷ rest) ≡ literal plus x ∷ decode plus (a ∷ b ∷ rest)
+decode-none plus x a b rest none = by (eqb x 37) refl
+  where
+    by : (c : Bool) → eqb x 37 ≡ c → decode plus (x ∷ a ∷ b ∷ rest) ≡ literal plus x ∷ decode plus (a ∷ b ∷ rest)
+    by true e = rw (e, none) refl
+    by false e = rw e refl
+
+pub decode-some : (plus : Bool) (a b high low : ℕ) (rest : List ℕ)
+    → digit a ≡ Some high → digit b ≡ Some low
+    → decode plus (37 ∷ a ∷ b ∷ rest) ≡ (high * 16 + low) ∷ decode plus rest
+decode-some plus a b high low rest one two = rw (one, two) refl
+
+pub bytes-tail : {x : ℕ} {xs : List ℕ} → Bytes (x ∷ xs) → Bytes xs
+bytes-tail all i x found = all (suc i) x found
+
+pub no-confusion : true ≡ false → ⊥
+no-confusion same = grind
+
+pub decode-encode : (set : List Bool) (xs : List ℕ) → get_or set 37 true ≡ true → Bytes xs
+    → decode false (encode set xs) ≡ xs
+decode-encode set [] marked all = refl
+decode-encode set (x ∷ xs) marked all = by (decode-encode set xs marked (bytes-tail all)) (get_or set x true) refl
+  where
+    by : decode false (encode set xs) ≡ xs → (c : Bool) → get_or set x true ≡ c
+        → decode false (encode set (x ∷ xs)) ≡ x ∷ xs
+    by later true e = rw e (decode-escape false x (encode set xs) (all 0 x refl) ∙ ap (λ r. x ∷ r) later)
+    by later false e =
+      let other : x ≢ 37 = λ same. no-confusion (sym marked ∙ ap (λ n. get_or set n true) (sym same) ∙ e) in
+      rw e (decode-other false x (encode set xs) other ∙ ap (λ r. x ∷ r) later)
+
+pub decode-form_encode : (xs : List ℕ) → Bytes xs → decode true (form_encode xs) ≡ xs
+decode-form_encode [] all = refl
+decode-form_encode (x ∷ xs) all = by (decode-form_encode xs (bytes-tail all)) (stays x) (eqb x 32) refl refl
+  where
+    by : decode true (form_encode xs) ≡ xs → (c d : Bool) → stays x ≡ c → eqb x 32 ≡ d → decode true (form_encode (x ∷ xs)) ≡ x ∷ xs
+    by later true d e _ =
+      let other : x ≢ 37 = grind in
+      let same : literal true x ≡ x = grind in
+      rw e (decode-other true x (form_encode xs) other ∙ rw (same, later) refl)
+    by later false true e f =
+      let space : x ≡ 32 = grind in
+      rw (e, f) (decode-other true 43 (form_encode xs) grind ∙ rw (later, space) refl)
+    by later false false e f = rw (e, f) (decode-escape true x (form_encode xs) (all 0 x refl) ∙ ap (λ r. x ∷ r) later)
+
+-- ---- One unit of the decoder's input: an escape, or a byte.
+
+pub three-of : (input : List ℕ) (i : ℕ) {x a b : ℕ}
+    → get_elem? input i ≡ Some x → get_elem? input (i + 1) ≡ Some a → get_elem? input (i + 2) ≡ Some b
+    → drop i input ≡ x ∷ a ∷ b ∷ drop (i + 3) input
+three-of input i {x} {a} {b} one two three =
+  drop_next input i one ∙ ap (λ r. x ∷ r) (drop_next input (i + 1) two
+    ∙ ap (λ r. a ∷ r) (ap (λ n. drop n input) (let e : i + 1 + 1 ≡ i + 2 = omega in e) ∙ drop_next input (i + 2) three
+      ∙ ap (λ n. b ∷ drop n input) (let e : i + 2 + 1 ≡ i + 3 = omega in e)))
+
+pub unit-escape : (plus : Bool) (input : List ℕ) (i : ℕ) {a b high low : ℕ}
+    → get_elem? input i ≡ Some 37 → get_elem? input (i + 1) ≡ Some a → get_elem? input (i + 2) ≡ Some b
+    → digit a ≡ Some high → digit b ≡ Some low
+    → decode plus (drop i input) ≡ (high * 16 + low) ∷ decode plus (drop (i + 3) input)
+unit-escape plus input i {a} {b} {high} {low} one two three first second =
+  rw (three-of input i one two three) (decode-some plus a b high low (drop (i + 3) input) first second)
+
+pub unit-other : (plus : Bool) (input : List ℕ) (i : ℕ) {x : ℕ} → get_elem? input i ≡ Some x → x ≢ 37
+    → decode plus (drop i input) ≡ literal plus x ∷ decode plus (drop (i + 1) input)
+unit-other plus input i {x} one other = rw (drop_next input i one) (decode-other plus x (drop (i + 1) input) other)
+
+pub unit-short : (plus : Bool) (input : List ℕ) (i : ℕ) {x : ℕ} → get_elem? input i ≡ Some x → length input ≤ i + 2
+    → decode plus (drop i input) ≡ literal plus x ∷ decode plus (drop (i + 1) input)
+unit-short plus input i {x} one short =
+  let few : length (drop (i + 1) input) ≤ 1 = omega (length-drop (i + 1) input) in
+  rw (drop_next input i one) (decode-short plus x (drop (i + 1) input) few)
+
+pub unit-none : (plus : Bool) (input : List ℕ) (i : ℕ) {x a b : ℕ}
+    → get_elem? input i ≡ Some x → get_elem? input (i + 1) ≡ Some a → get_elem? input (i + 2) ≡ Some b
+    → pair_of (digit a) (digit b) ≡ None
+    → decode plus (drop i input) ≡ literal plus x ∷ decode plus (drop (i + 1) input)
+unit-none plus input i {x} {a} {b} one two three none =
+  let next : drop (i + 1) input ≡ a ∷ b ∷ drop (i + 3) input = two-of in
+  rw (three-of input i one two three, next) (decode-none plus x a b (drop (i + 3) input) none)
+  where
+    two-of : drop (i + 1) input ≡ a ∷ b ∷ drop (i + 3) input
+    two-of = drop_next input (i + 1) two
+      ∙ ap (λ r. a ∷ r) (ap (λ n. drop n input) (let e : i + 1 + 1 ≡ i + 2 = omega in e) ∙ drop_next input (i + 2) three
+      ∙ ap (λ n. b ∷ drop n input) (let e : i + 2 + 1 ≡ i + 3 = omega in e))
+
+pub unit-short-percent : (plus : Bool) (input : List ℕ) (i : ℕ) → get_elem? input i ≡ Some 37 → length input ≤ i + 2
+    → decode plus (drop i input) ≡ 37 ∷ decode plus (drop (i + 1) input)
+unit-short-percent true input i one short = unit-short true input i one short
+unit-short-percent false input i one short = unit-short false input i one short
+
+-- ---- Runs of bytes that stay as they are
+
+pub run-step : (f : List ℕ → List ℕ) (input : List ℕ) (i end : ℕ) {x : ℕ} → i ≤ end → get_elem? input end ≡ Some x
+    → f (drop end input) ≡ x ∷ f (drop (end + 1) input)
+    → f (drop i input) ≡ drop i (take end input) ++ f (drop end input)
+    → f (drop i input) ≡ drop i (take (end + 1) input) ++ f (drop (end + 1) input)
+run-step f input i end {x} before here one all =
+  let inside : end < length input = at_bound input end here in
+  let size : i ≤ length (take end input) = rw (length-take_of_le end input omega) before in
+  let grown : drop i (take (end + 1) input) ≡ drop i (take end input) ++ [ x ] =
+    ap (drop i) (take_next input end here) ∙ drop-append_of_le i (take end input) [ x ] size in
+  all ∙ ap (λ r. drop i (take end input) ++ r) one
+    ∙ sym (append_assoc (drop i (take end input)) [ x ] (f (drop (end + 1) input)))
+    ∙ sym (ap (λ r. r ++ f (drop (end + 1) input)) grown)
+
+pub encode-plain : (set : List Bool) (input : List ℕ) (end : ℕ) {x : ℕ} → get_elem? input end ≡ Some x
+    → get_or set x true ≡ false → encode set (drop end input) ≡ x ∷ encode set (drop (end + 1) input)
+encode-plain set input end here plain = rw (drop_next input end here, plain) refl
+
+pub decode-plain : (plus : Bool) (input : List ℕ) (end : ℕ) {x : ℕ} → get_elem? input end ≡ Some x
+    → x ≢ 37 → ¬ ((x ≡ 43) × (plus ≡ true)) → decode plus (drop end input) ≡ x ∷ decode plus (drop (end + 1) input)
+decode-plain plus input end {x} here other kept =
+  unit-other plus input end here other ∙ ap (λ n. n ∷ decode plus (drop (end + 1) input)) same
+  where
+    same : literal plus x ≡ x
+    same = grind
+
+pub at-or : (set : List Bool) (i : ℕ) (other : Bool) {v : Bool} → get_elem? set i ≡ Some v → get_or set i other ≡ v
+at-or set i other {v} found =
+  let same : Some (get_or set i other) ≡ Some v = sym (get_elem?-eq-get_or set other (at_bound set i found)) ∙ found in
+  cc
+
+pub form-plain : (input : List ℕ) (end : ℕ) {x : ℕ} → get_elem? input end ≡ Some x → stays x ≡ true
+    → form_encode (drop end input) ≡ x ∷ form_encode (drop (end + 1) input)
+form-plain input end here plain = rw (drop_next input end here, plain) refl

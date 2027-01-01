@@ -1,0 +1,377 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.rattle_url_core.crate.given use
+    form-encode-given, form-kept_end-given, form-find-given, form-next_pair-given, form-parse-given, form-serialize-given, percent-decode-given, percent-encode-given,
+    percent-literal_end-given, percent-plain_end-given
+from Rattle.rattle_url_core.crate.given use
+    host-write_ipv6-given,
+    host-last_label-given,
+    idna-tables-count_between-given,
+    idna-to_unicode-given,
+    path-parse_opaque-given,
+    idna-punycode-write_delta-given,
+    host-piece-given,
+    path-segment_end-given,
+    idna-punycode-last_hyphen-given,
+    idna-decode_utf8-given,
+    idna-joins-given,
+    idna-write_labels-given,
+    idna-punycode-decode-given,
+    idna-is_label-given,
+    parse-scheme_length-given,
+    parse-after_user-given,
+    path-parse_path-given,
+    text-trim-given,
+    path-shorten-given,
+    idna-punycode-encode-given,
+    parse-slashes-given,
+    parse-authority_end-given,
+    host-zeros-given,
+    idna-normalize-is_nfc-given,
+    idna-punycode-adapt-given,
+    host-octet-given,
+    parse-port_colon-given,
+    idna-normalize-flush-given,
+    text-same-given,
+    idna-bidi-is_valid-given,
+    host-parse_ipv4-given,
+    idna-next_dot-given,
+    path-dots-given,
+    host-parse_ipv6-given,
+    host-ipv4_number-given,
+    parse-push_lower-given,
+    parse-parse_port-given,
+    idna-punycode-smallest-given,
+    idna-write_name-given
+from Rattle.rattle_url_core.specs use after, before, decode, encode, form_encode, parse, write, is_ascii, Grows, HighBytes, Keeps
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,
+    swap_permutes, take_next
+from native.List use
+    elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths, replicate, set
+from std.List use Perm, append-nil, append_assoc, map, reverse
+use std.List.Perm
+from std.Path use ap, subst, sym, ◌∙◌
+
+abbrev pub percent-encode {𝓁} : percent-encode-given {𝓁, _}
+percent-encode = record {
+  loop-i = λ now. (now.i ≤ length now.input.now)
+    × (now.out.old ++ encode now.escaped.now (drop now.i now.input.now) ≡ now.args.out.old ++ encode now.escaped.now now.input.now);
+  loop-i-measure = λ now. length now.input - now.i;
+}
+
+abbrev pub percent-plain_end {𝓁} : percent-plain_end-given {𝓁, _}
+percent-plain_end = record {
+  loop-end = λ now. (now.i ≤ now.end) × (now.end ≤ length now.input.now)
+    × (encode now.escaped.now (drop now.i now.input.now)
+        ≡ drop now.i (take now.end now.input.now) ++ encode now.escaped.now (drop now.end now.input.now));
+  loop-end-measure = λ now. length now.input - now.end;
+}
+
+abbrev pub percent-literal_end {𝓁} : percent-literal_end-given {𝓁, _}
+percent-literal_end = record {
+  loop-end = λ now. (now.i ≤ now.end) × (now.end ≤ length now.input.now)
+    × (decode now.plus_is_space (drop now.i now.input.now)
+        ≡ drop now.i (take now.end now.input.now) ++ decode now.plus_is_space (drop now.end now.input.now));
+  loop-end-measure = λ now. length now.input - now.end;
+}
+
+abbrev pub percent-decode {𝓁} : percent-decode-given {𝓁, _}
+percent-decode = record {
+  loop-i = λ now. (now.i ≤ length now.input.now) × (now.out ++ decode now.plus_is_space (drop now.i now.input.now) ≡ decode now.plus_is_space now.input.now);
+  loop-i-measure = λ now. length now.input - now.i;
+}
+
+abbrev pub form-encode {𝓁} : form-encode-given {𝓁, _}
+form-encode = record {
+  loop-i = λ now. (now.i ≤ length now.input.now)
+    × (now.out.old ++ form_encode (drop now.i now.input.now) ≡ now.args.out.old ++ form_encode now.input.now);
+  loop-i-measure = λ now. length now.input - now.i;
+}
+
+abbrev pub form-kept_end {𝓁} : form-kept_end-given {𝓁, _}
+form-kept_end = record {
+  loop-end = λ now. (now.i ≤ now.end) × (now.end ≤ length now.input.now)
+    × (form_encode (drop now.i now.input.now)
+        ≡ drop now.i (take now.end now.input.now) ++ form_encode (drop now.end now.input.now));
+  loop-end-measure = λ now. length now.input - now.end;
+}
+
+abbrev pub form-find {𝓁} : form-find-given {𝓁, _}
+form-find = record {
+  loop-i = λ now. (now.i ≤ length now.input.now)
+    × (take now.i now.input.now ++ before now.byte (drop now.i now.input.now) ≡ before now.byte now.input.now)
+    × (after now.byte (drop now.i now.input.now) ≡ after now.byte now.input.now);
+  loop-i-measure = λ now. length now.input - now.i;
+}
+
+abbrev pub form-next_pair {𝓁} : form-next_pair-given {𝓁, _}
+form-next_pair = record {
+  loop-left = λ now. (parse now.left.now ≡ parse now.input.now) × (length now.left.now ≤ length now.input.now);
+  loop-left-measure = λ now. length now.left;
+}
+
+abbrev pub form-serialize {𝓁} : form-serialize-given {𝓁, _}
+form-serialize = record {
+  loop-i = λ now. (now.i ≤ length now.pairs.now) × (now.out ≡ write (take now.i now.pairs.now));
+  loop-i-measure = λ now. length now.pairs - now.i;
+}
+
+abbrev pub form-parse {𝓁} : form-parse-given {𝓁, _}
+form-parse = record {
+  loop-left = λ now. now.pairs ++ parse now.left.now ≡ parse now.input.now;
+  loop-left-measure = λ now. length now.left;
+}
+
+abbrev pub host-write_ipv6 {𝓁} : host-write_ipv6-given {𝓁, _}
+host-write_ipv6 = record {
+  loop-i = λ now. (now.i ≤ 8) × (1 ≤ now.longest) × (now.longest ≤ 8) × ((now.gap ≡ 8) ⊎ (now.gap + now.longest ≤ 8));
+  loop-i-measure = λ now. 8 - now.i;
+  loop-at = λ now. (now.at ≤ 8) × Grows now.args.out.old now.out.old;
+  loop-at-measure = λ now. 8 - now.at;
+}
+
+abbrev pub host-last_label {𝓁} : host-last_label-given {𝓁, _}
+host-last_label = record {
+  loop-start = λ now. (now.start ≤ now.end) × (now.end ≤ length now.name.now);
+  loop-start-measure = λ now. now.start;
+}
+
+abbrev pub idna-tables-count_between {𝓁} : idna-tables-count_between-given {𝓁, _}
+idna-tables-count_between = record {
+  loop-low = λ now. now.high ≤ length now.keys.now;
+  loop-low-measure = λ now. now.high - now.low;
+}
+
+abbrev pub idna-to_unicode {𝓁} : idna-to_unicode-given {𝓁, _}
+idna-to_unicode = record {
+  loop-c = λ now. ⊤;
+  loop-start = λ now. now.start ≤ length now.name + 1;
+  loop-start-measure = λ now. length now.name + 1 - now.start;
+}
+
+abbrev pub path-parse_opaque {𝓁} : path-parse_opaque-given {𝓁, _}
+path-parse_opaque = record {
+  loop-end = λ now. now.end ≤ length now.input.now;
+  loop-end-measure = λ now. length now.input - now.end;
+}
+
+abbrev pub idna-punycode-write_delta {𝓁} : idna-punycode-write_delta-given {𝓁, _}
+idna-punycode-write_delta = record {
+  loop-q = λ now. (now.k ≤ 2 ^ 34) × Grows now.args.out.old now.out.old;
+  loop-q-measure = λ now. now.q;
+}
+
+abbrev pub host-piece {𝓁} : host-piece-given {𝓁, _}
+host-piece = record {
+  loop-i = λ now. (now.i ≤ length now.input.now) × (now.at ≤ now.i) × (now.value < 65536);
+  loop-i-measure = λ now. length now.input - now.i;
+}
+
+abbrev pub path-segment_end {𝓁} : path-segment_end-given {𝓁, _}
+path-segment_end = record {
+  loop-i = λ now. (now.i ≤ length now.input.now) × (now.start ≤ now.i);
+  loop-i-measure = λ now. length now.input - now.i;
+}
+
+abbrev pub idna-punycode-last_hyphen {𝓁} : idna-punycode-last_hyphen-given {𝓁, _}
+idna-punycode-last_hyphen = record {
+  loop-i = λ now. now.i ≤ length now.input.now;
+  loop-i-measure = λ now. now.i;
+}
+
+abbrev pub idna-decode_utf8 {𝓁} : idna-decode_utf8-given {𝓁, _}
+idna-decode_utf8 = record {
+  loop-i = λ now. now.i ≤ length now.input.now;
+  loop-i-measure = λ now. length now.input - now.i;
+}
+
+abbrev pub idna-joins {𝓁} : idna-joins-given {𝓁, _}
+idna-joins = record {
+  loop-i = λ now. now.i ≤ now.at;
+  loop-i-measure = λ now. now.i;
+  loop-j = λ now. now.j ≤ length now.label.now;
+  loop-j-measure = λ now. length now.label - now.j;
+}
+
+abbrev pub idna-write_labels {𝓁} : idna-write_labels-given {𝓁, _}
+idna-write_labels = record {
+  loop-start = λ now. now.start ≤ length now.name.now + 1;
+  loop-start-measure = λ now. length now.name + 1 - now.start;
+  loop-c = λ now. ⊤;
+}
+
+abbrev pub idna-punycode-decode {𝓁} : idna-punycode-decode-given {𝓁, _}
+idna-punycode-decode = record {
+  loop-c = λ now. ⊤;
+  loop-at = λ now. (now.at ≤ length now.input.now) × (now.i ≤ length now.out) × (now.n ≤ 1114111);
+  loop-at-measure = λ now. length now.input - now.at;
+  loop-at-2 = λ now. (now.at ≤ length now.input.now) × (now.at-initial ≤ now.at) × (now.old ≤ now.i) × (now.i < 2 ^ 63) × (now.weight ≤ 2 ^ 32) × (now.k ≤ 2 ^ 34);
+  loop-at-2-measure = λ now. length now.input - now.at;
+}
+
+abbrev pub idna-is_label {𝓁} : idna-is_label-given {𝓁, _}
+idna-is_label = record {
+  loop-i = λ now. now.i ≤ length now.label.now;
+  loop-i-measure = λ now. length now.label - now.i;
+}
+
+abbrev pub parse-scheme_length {𝓁} : parse-scheme_length-given {𝓁, _}
+parse-scheme_length = record {
+  loop-i = λ now. now.i ≤ length now.input.now;
+  loop-i-measure = λ now. length now.input - now.i;
+}
+
+abbrev pub parse-after_user {𝓁} : parse-after_user-given {𝓁, _}
+parse-after_user = record {
+  loop-i = λ now. now.i ≤ length now.input.now;
+  loop-i-measure = λ now. now.i;
+}
+
+abbrev pub path-parse_path {𝓁} : path-parse_path-given {𝓁, _}
+path-parse_path = record {
+  loop-start = λ now. (now.start ≤ length now.input.now + 1) × (Keeps now.path_start now.args.out.old now.out.old) × (is_ascii now.args.out.old ≡ true → is_ascii now.out.old ≡ true);
+  loop-start-measure = λ now. length now.input + 1 - now.start;
+}
+
+abbrev pub text-trim {𝓁} : text-trim-given {𝓁, _}
+text-trim = record {
+  loop-start = λ now. now.start ≤ length now.input.now;
+  loop-start-measure = λ now. length now.input - now.start;
+  loop-end = λ now. (now.start ≤ now.end) × (now.end ≤ length now.input.now);
+  loop-end-measure = λ now. now.end;
+}
+
+abbrev pub path-shorten {𝓁} : path-shorten-given {𝓁, _}
+path-shorten = record {
+  loop-end = λ now. (now.path_start ≤ now.end) × (now.end ≤ length now.out.old);
+  loop-end-measure = λ now. now.end;
+}
+
+abbrev pub idna-punycode-encode {𝓁} : idna-punycode-encode-given {𝓁, _}
+idna-punycode-encode = record {
+  loop-c = λ now. (now.done + length now.c-iterator ≤ length now.label.now) × Grows now.args.out.old now.out.old;
+  loop-n = λ now. (now.n ≤ 4294967295) × (now.done < 2 ^ 63) × (now.bias < 2 ^ 32) × Grows now.args.out.old now.out.old;
+  loop-n-measure = λ now. 4294967295 - now.n;
+  loop-c-2 = λ now. (now.done < 2 ^ 63) × (now.bias < 2 ^ 32) × Grows now.args.out.old now.out.old;
+}
+
+abbrev pub parse-slashes {𝓁} : parse-slashes-given {𝓁, _}
+parse-slashes = record {
+  loop-i = λ now. now.i ≤ length now.input.now;
+  loop-i-measure = λ now. length now.input - now.i;
+}
+
+abbrev pub parse-authority_end {𝓁} : parse-authority_end-given {𝓁, _}
+parse-authority_end = record {
+  loop-i = λ now. now.i ≤ length now.input.now;
+  loop-i-measure = λ now. length now.input - now.i;
+}
+
+abbrev pub host-zeros {𝓁} : host-zeros-given {𝓁, _}
+host-zeros = record {
+  loop-i = λ now. (now.at ≤ now.i) × (now.i ≤ 8);
+  loop-i-measure = λ now. 8 - now.i;
+}
+
+abbrev pub idna-normalize-is_nfc {𝓁} : idna-normalize-is_nfc-given {𝓁, _}
+idna-normalize-is_nfc = record {
+  loop-i = λ now. now.i ≤ length now.input.now;
+  loop-i-measure = λ now. length now.input - now.i;
+}
+
+abbrev pub idna-punycode-adapt {𝓁} : idna-punycode-adapt-given {𝓁, _}
+idna-punycode-adapt = record {
+  loop-delta = λ now. now.k ≤ 1036;
+  loop-delta-measure = λ now. now.delta;
+}
+
+abbrev pub host-octet {𝓁} : host-octet-given {𝓁, _}
+host-octet = record {
+  loop-i = λ now. (now.i ≤ length now.input.now) × (now.start ≤ now.i) × (now.value < 256);
+  loop-i-measure = λ now. length now.input - now.i;
+}
+
+abbrev pub parse-port_colon {𝓁} : parse-port_colon-given {𝓁, _}
+parse-port_colon = record {
+  loop-i = λ now. now.i ≤ length now.input.now;
+  loop-i-measure = λ now. length now.input - now.i;
+}
+
+abbrev pub idna-normalize-flush {𝓁} : idna-normalize-flush-given {𝓁, _}
+idna-normalize-flush = record {
+  loop-class = λ now. ⊤;
+  loop-class-measure = λ now. 255 - now.class;
+  loop-k = λ now. ⊤;
+  loop-k-2 = λ now. ⊤;
+}
+
+abbrev pub text-same {𝓁} : text-same-given {𝓁, _}
+text-same = record {
+  loop-i = λ now. now.i ≤ length now.one.now;
+  loop-i-measure = λ now. length now.one - now.i;
+}
+
+abbrev pub idna-bidi-is_valid {𝓁} : idna-bidi-is_valid-given {𝓁, _}
+idna-bidi-is_valid = record {
+  loop-start = λ now. now.start ≤ length now.name.now + 1;
+  loop-start-measure = λ now. length now.name + 1 - now.start;
+}
+
+abbrev pub host-parse_ipv4 {𝓁} : host-parse_ipv4-given {𝓁, _}
+host-parse_ipv4 = record {
+  loop-at = λ now. (now.start ≤ now.at) × (now.at ≤ now.end) × (now.end ≤ length now.name.now) × HighBytes now.count now.high;
+  loop-at-measure = λ now. now.end - now.at;
+}
+
+abbrev pub idna-next_dot {𝓁} : idna-next_dot-given {𝓁, _}
+idna-next_dot = record {
+  loop-i = λ now. (now.i ≤ length now.name.now) × (now.start ≤ now.i);
+  loop-i-measure = λ now. length now.name - now.i;
+}
+
+abbrev pub path-dots {𝓁} : path-dots-given {𝓁, _}
+path-dots = record {
+  loop-i = λ now. now.i ≤ length now.segment.now;
+  loop-i-measure = λ now. length now.segment - now.i;
+}
+
+abbrev pub host-parse_ipv6 {𝓁} : host-parse_ipv6-given {𝓁, _}
+host-parse_ipv6 = record {
+  loop-at = λ now. (now.at ≤ length now.input.now) × (now.count ≤ 8) × ((now.gap ≡ 8) ⊎ (now.gap ≤ now.count));
+  loop-at-measure = λ now. length now.input - now.at;
+  loop-i = λ now. now.i ≤ now.count;
+  loop-i-measure = λ now. now.count - now.i;
+}
+
+abbrev pub host-ipv4_number {𝓁} : host-ipv4_number-given {𝓁, _}
+host-ipv4_number = record {
+  loop-at = λ now. (now.at ≤ length now.text.now) × (now.value ≤ 4294967296) × (now.radix ≤ 16);
+  loop-at-measure = λ now. length now.text - now.at;
+}
+
+abbrev pub parse-push_lower {𝓁} : parse-push_lower-given {𝓁, _}
+parse-push_lower = record {
+  loop-x = λ now. Grows now.args.out.old now.out.old × (length now.out.old + length now.x-iterator ≡ length now.args.out.old + length now.input.now);
+}
+
+abbrev pub parse-parse_port {𝓁} : parse-parse_port-given {𝓁, _}
+parse-parse_port = record {
+  loop-x = λ now. now.value ≤ 65535;
+}
+
+abbrev pub idna-punycode-smallest {𝓁} : idna-punycode-smallest-given {𝓁, _}
+idna-punycode-smallest = record {
+  loop-c = λ now. (now.best ≤ 4294967295) × (now.low ≤ 4294967295 → now.low ≤ now.best);
+}
+
+abbrev pub idna-write_name {𝓁} : idna-write_name-given {𝓁, _}
+idna-write_name = record {
+  loop-x = λ now. Grows now.args.out.old now.out.old;
+}

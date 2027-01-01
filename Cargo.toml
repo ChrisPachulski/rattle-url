@@ -6,4 +6,10 @@ license = "MIT AND Unicode-3.0"
 description = "URLs by the WHATWG rules, with the names and results of url 2.5"
 publish = false
 
+[features]
+default = ["index"]
+# `&url[Position::A..Position::B]`
+index = []
+
 [dependencies]
+rattle_url_core = { path = "core" }

@@ -1,5 +1,7 @@
 use std::fmt;
 
+use rattle_url_core::fault::Fault;
+
 /// Why a text isn't a URL.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ParseError {
@@ -35,3 +37,18 @@ impl fmt::Display for ParseError {
 }
 
 impl std::error::Error for ParseError {}
+
+impl From<Fault> for ParseError {
+    fn from(fault: Fault) -> ParseError {
+        match fault {
+            Fault::EmptyHost => ParseError::EmptyHost,
+            Fault::Idna => ParseError::IdnaError,
+            Fault::Port => ParseError::InvalidPort,
+            Fault::Ipv4 => ParseError::InvalidIpv4Address,
+            Fault::Ipv6 => ParseError::InvalidIpv6Address,
+            Fault::DomainCharacter => ParseError::InvalidDomainCharacter,
+            Fault::NoBase => ParseError::RelativeUrlWithoutBase,
+            Fault::OpaqueBase => ParseError::RelativeUrlWithCannotBeABaseBase,
+        }
+    }
+}

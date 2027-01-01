@@ -1,0 +1,13 @@
+[package]
+name = "rattle_url_core"
+version = "0.1.0"
+edition = "2024"
+license = "MIT AND Unicode-3.0"
+description = "The proved core of rattle_url, as Rust"
+publish = false
+
+# twin/ is src/ without its contracts, written by oracle/src/bin/twin.rs.
+[lib]
+path = "twin/lib.rs"
+
+[dependencies]

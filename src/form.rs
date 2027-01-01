@@ -2,8 +2,11 @@
 
 use std::borrow::{Borrow, Cow};
 
+use rattle_url_core::form;
+use rattle_url_core::percent::decode;
+
 use crate::Url;
-use crate::percent::{decode, lossy, push_escape};
+use crate::percent::lossy;
 
 /// The pairs of a query or a form's body.
 pub fn parse(input: &[u8]) -> Parse<'_> {
@@ -15,10 +18,10 @@ pub struct Parse<'a> {
     input: &'a [u8],
 }
 
-fn split_at_byte(input: &[u8], byte: u8) -> (&[u8], &[u8]) {
-    match input.iter().position(|b| *b == byte) {
-        Some(i) => (&input[..i], &input[i + 1..]),
-        None => (input, &[]),
+impl<'a> Parse<'a> {
+    /// The same pairs as `String`s.
+    pub fn into_owned(self) -> ParseIntoOwned<'a> {
+        ParseIntoOwned { inner: self }
     }
 }
 
@@ -26,15 +29,22 @@ impl<'a> Iterator for Parse<'a> {
     type Item = (Cow<'a, str>, Cow<'a, str>);
 
     fn next(&mut self) -> Option<(Cow<'a, str>, Cow<'a, str>)> {
-        while !self.input.is_empty() {
-            let (pair, rest) = split_at_byte(self.input, b'&');
-            self.input = rest;
-            if !pair.is_empty() {
-                let (name, value) = split_at_byte(pair, b'=');
-                return Some((decode_part(name), decode_part(value)));
-            }
-        }
-        None
+        let pair = form::next_pair(self.input)?;
+        self.input = pair.rest;
+        Some((decode_part(pair.name), decode_part(pair.value)))
+    }
+}
+
+/// The pairs of a form as `String`s.
+pub struct ParseIntoOwned<'a> {
+    inner: Parse<'a>,
+}
+
+impl Iterator for ParseIntoOwned<'_> {
+    type Item = (String, String);
+
+    fn next(&mut self) -> Option<(String, String)> {
+        self.inner.next().map(|(name, value)| (name.into_owned(), value.into_owned()))
     }
 }
 
@@ -42,34 +52,14 @@ fn decode_part(part: &[u8]) -> Cow<'_, str> {
     if !part.iter().any(|b| matches!(*b, b'+' | b'%')) {
         return String::from_utf8_lossy(part);
     }
-    let mut spaced = part.to_vec();
-    for b in spaced.iter_mut() {
-        if *b == b'+' {
-            *b = b' ';
-        }
-    }
-    Cow::Owned(lossy(decode(spaced.as_slice())))
+    Cow::Owned(lossy(decode(part, true)))
 }
 
 /// Appends `text` as a form's name or value.
 pub fn encode_into(out: &mut String, text: &str) {
-    let bytes = text.as_bytes();
-    let mut start = 0;
-    for (i, b) in bytes.iter().enumerate() {
-        let plain = b.is_ascii_alphanumeric() || matches!(*b, b'*' | b'-' | b'.' | b'_');
-        if !plain {
-            if start < i {
-                out.push_str(&text[start..i]);
-            }
-            if *b == b' ' {
-                out.push('+');
-            } else {
-                push_escape(out, *b);
-            }
-            start = i + 1;
-        }
-    }
-    out.push_str(&text[start..]);
+    let mut bytes: Vec<u8> = Vec::with_capacity(text.len());
+    form::encode(&mut bytes, text.as_bytes());
+    out.push_str(lossy(bytes).as_str());
 }
 
 /// Appends `name=value`, after a `&` if `out` is longer than `start`.
@@ -82,42 +72,30 @@ pub fn append_pair(out: &mut String, start: usize, name: &str, value: &str) {
     encode_into(out, value);
 }
 
-/// Changes a URL's query as a list of pairs. The URL gets its fragment back when this is dropped.
+/// Changes a URL's query as a list of pairs.
 pub struct QueryPairs<'a> {
     url: &'a mut Url,
-    fragment: Option<String>,
-    start: usize,
 }
 
 impl<'a> QueryPairs<'a> {
     pub(crate) fn new(url: &'a mut Url) -> QueryPairs<'a> {
-        let (start, fragment) = url.open_query();
-        QueryPairs {
-            url,
-            fragment,
-            start,
-        }
+        url.core.open_query(false);
+        QueryPairs { url }
     }
 
     /// Removes all pairs.
     pub fn clear(&mut self) -> &mut Self {
-        self.url.query_text().truncate(self.start);
+        self.url.core.open_query(true);
         self
     }
 
     pub fn append_pair(&mut self, name: &str, value: &str) -> &mut Self {
-        let start = self.start;
-        append_pair(self.url.query_text(), start, name, value);
+        self.url.core.push_pair(name.as_bytes(), Some(value.as_bytes()));
         self
     }
 
     pub fn append_key_only(&mut self, name: &str) -> &mut Self {
-        let start = self.start;
-        let out = self.url.query_text();
-        if out.len() > start {
-            out.push('&');
-        }
-        encode_into(out, name);
+        self.url.core.push_pair(name.as_bytes(), None);
         self
     }
 
@@ -135,12 +113,18 @@ impl<'a> QueryPairs<'a> {
         self
     }
 
-    /// Nothing is left to do here: the drop restores the fragment.
-    pub fn finish(&mut self) {}
-}
-
-impl Drop for QueryPairs<'_> {
-    fn drop(&mut self) {
-        self.url.restore_fragment(self.fragment.take());
+    pub fn extend_keys_only<I, K>(&mut self, names: I) -> &mut Self
+    where
+        I: IntoIterator,
+        I::Item: Borrow<K>,
+        K: AsRef<str>,
+    {
+        for name in names {
+            self.append_key_only(name.borrow().as_ref());
+        }
+        self
     }
+
+    /// Nothing is left to do here.
+    pub fn finish(&mut self) {}
 }

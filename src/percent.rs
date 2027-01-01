@@ -2,6 +2,9 @@
 
 use std::borrow::Cow;
 
+use rattle_url_core::percent;
+use rattle_url_core::sets;
+
 /// The bytes that a part of a URL can't hold as they are. Every set has the controls and
 /// everything that isn't ASCII.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -18,99 +21,34 @@ pub enum Set {
     Userinfo,
 }
 
-impl Set {
-    fn contains(self, b: u8) -> bool {
-        if b < 0x20 || b >= 0x7f {
-            return true;
-        }
-        match self {
-            Set::Controls => false,
-            Set::Fragment => matches!(b, b' ' | b'"' | b'<' | b'>' | b'`'),
-            Set::Query => in_query(b),
-            Set::SpecialQuery => in_query(b) || b == b'\'',
-            Set::Path => in_path(b),
-            Set::PathSegment => in_path(b) || matches!(b, b'/' | b'%'),
-            Set::SpecialPathSegment => in_path(b) || matches!(b, b'/' | b'%' | b'\\'),
-            Set::Userinfo => {
-                in_path(b)
-                    || matches!(
-                        b,
-                        b'/' | b':' | b';' | b'=' | b'@' | b'[' | b'\\' | b']' | b'|'
-                    )
-            }
-        }
-    }
-}
-
-fn in_query(b: u8) -> bool {
-    matches!(b, b' ' | b'"' | b'#' | b'<' | b'>')
-}
-
-fn in_path(b: u8) -> bool {
-    in_query(b) || matches!(b, b'?' | b'^' | b'`' | b'{' | b'}')
-}
-
-const HEX: &[u8; 16] = b"0123456789ABCDEF";
-
-pub fn push_escape(out: &mut String, b: u8) {
-    out.push('%');
-    out.push(HEX[usize::from(b >> 4)] as char);
-    out.push(HEX[usize::from(b & 15)] as char);
+fn table(set: Set) -> &'static [bool; 256] {
+    sets::table(match set {
+        Set::Controls => sets::Set::Controls,
+        Set::Fragment => sets::Set::Fragment,
+        Set::Query => sets::Set::Query,
+        Set::SpecialQuery => sets::Set::SpecialQuery,
+        Set::Path => sets::Set::Path,
+        Set::PathSegment => sets::Set::Segment,
+        Set::SpecialPathSegment => sets::Set::SpecialSegment,
+        Set::Userinfo => sets::Set::Userinfo,
+    })
 }
 
 /// Appends `text` with the bytes of `set` escaped.
 pub fn encode_into(out: &mut String, text: &str, set: Set) {
-    let bytes = text.as_bytes();
-    let mut start = 0;
-    for (i, b) in bytes.iter().enumerate() {
-        if set.contains(*b) {
-            // What stays as it is is ASCII, so a run of it has the bounds of characters.
-            if start < i {
-                out.push_str(&text[start..i]);
-            }
-            push_escape(out, *b);
-            start = i + 1;
-        }
+    let mut bytes: Vec<u8> = Vec::with_capacity(text.len());
+    percent::encode(&mut bytes, text.as_bytes(), table(set));
+    let encoded = lossy(bytes);
+    if out.is_empty() {
+        *out = encoded;
+    } else {
+        out.push_str(encoded.as_str());
     }
-    out.push_str(&text[start..]);
-}
-
-fn hex_value(b: u8) -> Option<u8> {
-    match b {
-        b'0'..=b'9' => Some(b - b'0'),
-        b'a'..=b'f' => Some(b - b'a' + 10),
-        b'A'..=b'F' => Some(b - b'A' + 10),
-        _ => None,
-    }
-}
-
-/// The byte that an escape at `i` stands for, if there is one.
-fn escape_at(bytes: &[u8], i: usize) -> Option<u8> {
-    if bytes[i] != b'%' || i + 2 >= bytes.len() {
-        return None;
-    }
-    let high = hex_value(bytes[i + 1])?;
-    let low = hex_value(bytes[i + 2])?;
-    Some(high * 16 + low)
 }
 
 /// The bytes with every escape replaced. A `%` that starts none stays.
 pub fn decode(bytes: &[u8]) -> Vec<u8> {
-    let mut out: Vec<u8> = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        match escape_at(bytes, i) {
-            Some(b) => {
-                out.push(b);
-                i += 3;
-            }
-            None => {
-                out.push(bytes[i]);
-                i += 1;
-            }
-        }
-    }
-    out
+    percent::decode(bytes, false)
 }
 
 /// `text` with every escape replaced, and with U+FFFD for what isn't UTF-8 then.

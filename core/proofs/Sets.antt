@@ -1,0 +1,31 @@
+-- What a set of bytes to escape always has.
+
+from Rattle.rattle_url_core.specs use Covers
+from native.List use get_or-drop, get_or-eq_default, get_or-replicate, length-replicate
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,
+    swap_permutes, take_next
+from native.List use
+    elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths, replicate, set
+from std.List use Perm, append-nil, append_assoc, map, reverse
+use std.List.Perm
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub covers-by : (set : List Bool) → drop 128 set ≡ replicate 128 true → Covers set
+covers-by set same b large =
+  let place : 128 + (b - 128) ≡ b = omega in
+  let moved : get_or (drop 128 set) (b - 128) true ≡ get_or set b true =
+    get_or-drop 128 set (b - 128) true ∙ ap (λ n. get_or set n true) place in
+  sym moved ∙ ap (λ s. get_or s (b - 128) true) same ∙ inside
+  where
+    inside : get_or (replicate 128 true) (b - 128) true ≡ true
+    inside =
+      let cases : (b - 128 < 128) ⊎ (128 ≤ b - 128) = omega in
+      elim cases [
+        inl small ↦ get_or-replicate true true 128 small
+      | inr past ↦ get_or-eq_default (replicate 128 true) true (rw (length-replicate 128 true) past) ]

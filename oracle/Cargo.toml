@@ -1,5 +1,5 @@
-# Compares rattle_url with url, and generates its table of host name characters from idna. Needs crates.io;
-# not part of the library.
+# Compares rattle_url with url, runs the web platform tests, and writes the tables and the Rust twin of
+# core/. Needs crates.io; not part of the library.
 [package]
 name = "oracle_url"
 version = "0.1.0"
@@ -9,10 +9,13 @@ publish = false
 [workspace]
 
 [dependencies]
-idna = "=1.1.0"
-unicode-bidi = "0.3"
-unicode-normalization = "0.1.24"
+icu_normalizer = "2"
+icu_properties = "2"
 
 [dev-dependencies]
+ada-url = "=4.0.0"
+idna = "=1.1.0"
 rattle_url = { path = ".." }
-url = "=2.5.9"
+rattle_url_core = { path = "../core" }
+serde_json = "1"
+url = { version = "=2.5.9", features = ["expose_internals"] }

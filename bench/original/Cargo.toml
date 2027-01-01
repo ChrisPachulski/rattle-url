@@ -1,0 +1,12 @@
+[package]
+name = "bench_url_original"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+percent-encoding = "=2.3.2"
+# Under our name, so that both run the same source.
+rattle_url = { package = "url", version = "=2.5.9" }

@@ -1,0 +1,152 @@
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,
+    swap_permutes, take_next
+from native.List use
+    elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths, replicate, set
+from std.List use Perm, append-nil, append_assoc, map, reverse
+use std.List.Perm
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- The upper-case hexadecimal digit of a number below 16, in ASCII.
+abbrev pub hex : ℕ → ℕ
+hex d = cond (ltb d 10) (48 + d) (55 + d)
+
+-- What a hexadecimal digit of either case stands for.
+abbrev pub digit : ℕ → Option ℕ
+digit b = cond (leb 48 b && leb b 57) (Some (b - 48))
+    (cond (leb 65 b && leb b 70) (Some (b - 55))
+    (cond (leb 97 b && leb b 102) (Some (b - 87)) None))
+
+abbrev pub escape : ℕ → List ℕ
+escape b = 37 ∷ hex (b / 16) ∷ hex (b % 16) ∷ []
+
+-- Percent-encoding: the bytes that `set` marks become three.
+abbrev pub encode : List Bool → List ℕ → List ℕ
+encode _ [] = []
+encode set (x ∷ rest) = cond (get_or set x true) (escape x) [ x ] ++ encode set rest
+
+-- The byte that `x a b` stands for, if `x` is `%` and the others are digits.
+abbrev pub pair_of : Option ℕ → Option ℕ → Option ℕ
+pair_of (Some high) (Some low) = Some (high * 16 + low)
+pair_of _ _ = None
+
+abbrev pub escaped : ℕ → ℕ → ℕ → Option ℕ
+escaped x a b = cond (eqb x 37) (pair_of (digit a) (digit b)) None
+
+abbrev pub literal : Bool → ℕ → ℕ
+literal plus x = cond (plus && eqb x 43) 32 x
+
+-- Percent-decoding. With `plus`, as in a form, a `+` is a space.
+abbrev pub decode : Bool → List ℕ → List ℕ
+decode plus [] = []
+decode plus (x ∷ []) = [ literal plus x ]
+decode plus (x ∷ a ∷ []) = literal plus x ∷ decode plus (a ∷ [])
+decode plus (x ∷ a ∷ b ∷ rest) = elim (escaped x a b) [
+    Some byte ↦ byte ∷ decode plus rest
+  | None ↦ literal plus x ∷ decode plus (a ∷ b ∷ rest) ]
+
+-- ---- Forms
+
+abbrev pub before : ℕ → List ℕ → List ℕ
+before _ [] = []
+before mark (x ∷ rest) = cond (eqb x mark) [] (x ∷ before mark rest)
+
+abbrev pub after : ℕ → List ℕ → List ℕ
+after _ [] = []
+after mark (x ∷ rest) = cond (eqb x mark) rest (after mark rest)
+
+abbrev pub onto_first : ℕ → List (List ℕ) → List (List ℕ)
+onto_first x [] = [ [ x ] ]
+onto_first x (piece ∷ pieces) = (x ∷ piece) ∷ pieces
+
+-- The pieces between the marks. There is always one.
+abbrev pub split : ℕ → List ℕ → List (List ℕ)
+split _ [] = [ [] ]
+split mark (x ∷ rest) = cond (eqb x mark) ([] ∷ split mark rest) (onto_first x (split mark rest))
+
+-- What precedes the first `=` is the name, and what follows it is the value.
+abbrev pub pairs : List (List ℕ) → List (List ℕ × List ℕ)
+pairs [] = []
+pairs ([] ∷ pieces) = pairs pieces
+pairs ((x ∷ piece) ∷ pieces) =
+    (decode true (before 61 (x ∷ piece)), decode true (after 61 (x ∷ piece))) ∷ pairs pieces
+
+-- The application/x-www-form-urlencoded parser of the URL Standard, up to reading bytes as UTF-8.
+abbrev pub parse : List ℕ → List (List ℕ × List ℕ)
+parse input = pairs (split 38 input)
+
+abbrev pub within : ℕ → ℕ → ℕ → Bool
+within low high x = leb low x && leb x high
+
+abbrev pub stays : ℕ → Bool
+stays x = within 97 122 x || within 65 90 x || within 48 57 x || eqb x 42 || eqb x 45 || eqb x 46 || eqb x 95
+
+abbrev pub form_byte : ℕ → List ℕ
+form_byte x = cond (stays x) [ x ] (cond (eqb x 32) [ 43 ] (escape x))
+
+abbrev pub form_encode : List ℕ → List ℕ
+form_encode [] = []
+form_encode (x ∷ rest) = form_byte x ++ form_encode rest
+
+-- One pair as a form writes it, and several with `&` between them.
+abbrev pub pair_text : List ℕ × List ℕ → List ℕ
+pair_text pair = form_encode pair.0 ++ 61 ∷ form_encode pair.1
+
+abbrev pub write : List (List ℕ × List ℕ) → List ℕ
+write [] = []
+write (pair ∷ []) = pair_text pair
+write (pair ∷ next ∷ rest) = pair_text pair ++ 38 ∷ write (next ∷ rest)
+
+-- ---- ASCII
+
+-- Every byte is ASCII.
+abbrev pub is_ascii : List ℕ → Bool
+is_ascii [] = true
+is_ascii (x ∷ rest) = ltb x 128 && is_ascii rest
+
+-- The set marks every byte that isn't ASCII.
+abbrev pub Covers : List Bool → Type 0
+Covers set = (b : ℕ) → 128 ≤ b → get_or set b true ≡ true
+
+-- ---- URLs
+
+-- `new` starts with the first `count` bytes of `old`.
+abbrev pub Keeps : (count : ℕ) (old new : List ℕ) → Type 0
+Keeps count old new = (count ≤ length new) × (take count new ≡ take count old)
+
+-- What writing leaves: the text that was there and more, and only ASCII if there was only ASCII.
+abbrev pub Grows : (old new : List ℕ) → Type 0
+Grows old new = Keeps (length old) old new × (is_ascii old ≡ true → is_ascii new ≡ true)
+
+-- The first bytes of an IPv4 address, as one number.
+abbrev pub HighBytes : (count high : ℕ) → Type 0
+HighBytes count high =
+    ((count ≡ 0) × (high ≡ 0)) ⊎ ((count ≡ 1) × (high < 256))
+      ⊎ ((count ≡ 2) × (high < 65536)) ⊎ ((count ≡ 3) × (high < 16777216))
+
+-- The parts before a path are in order. Without `//` after the scheme they are all empty and start at the
+-- colon. Otherwise the user's part starts after `://`.
+abbrev pub Before : (scheme_end username_end host_start host_end path_start : ℕ) → Type 0
+Before scheme_end username_end host_start host_end path_start =
+    (((username_end ≡ scheme_end + 1) × (host_end ≡ scheme_end + 1)) ⊎ (scheme_end + 3 ≤ username_end))
+      × (username_end ≤ host_start) × (host_start ≤ host_end) × (host_end ≤ path_start)
+
+-- The offsets stand at the marks that they are named for: a colon after the scheme, `?` before a query and
+-- `#` before a fragment.
+abbrev pub Marks : (text : List ℕ) (scheme_end path_end query_end : ℕ) → Type 0
+Marks text scheme_end path_end query_end =
+    (get_elem? text scheme_end ≡ Some 58)
+      × (path_end < query_end → get_elem? text path_end ≡ Some 63)
+      × (query_end < length text → get_elem? text query_end ≡ Some 35)
+
+-- All offsets of a URL are in order and inside its text.
+abbrev pub Ordered :
+    (scheme_end username_end host_start host_end path_start path_end query_end size : ℕ) → Type 0
+Ordered scheme_end username_end host_start host_end path_start path_end query_end size =
+    Before scheme_end username_end host_start host_end path_start
+      × (path_start ≤ path_end) × (path_end ≤ query_end) × (query_end ≤ size)

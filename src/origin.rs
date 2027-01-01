@@ -1,8 +1,8 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::Url;
+use crate::default_port;
 use crate::host::Host;
-use crate::parser::default_port;
 
 /// The origin of a URL: its scheme, host and port, or nothing that can be compared.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]

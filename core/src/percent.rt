@@ -1,0 +1,150 @@
+//! Percent-encoding, on bytes.
+
+ghost { from native.List use get_elem?, get_or };
+
+use crate::text::append;
+
+/// The upper-case hexadecimal digit for `value`.
+#[total]
+pub fn hex(value: u8) -> u8
+    requires { value < 16 }
+    ensures { result ≡ specs.hex value }
+{
+    if value < 10 { 48 + value } else { 55 + value }
+}
+
+/// What a hexadecimal digit stands for.
+#[total]
+pub fn digit(byte: u8) -> Option<u8>
+    ensures { result ≡ specs.digit byte }
+{
+    if byte >= 48 && byte <= 57 {
+        Some(byte - 48)
+    } else if byte >= 65 && byte <= 70 {
+        Some(byte - 55)
+    } else if byte >= 97 && byte <= 102 {
+        Some(byte - 87)
+    } else {
+        None
+    }
+}
+
+/// Appends `input`, with `%XX` for each byte that `escaped` is set for. If `%` is among those,
+/// decoding gives `input` back.
+#[total]
+pub fn encode(out: &mut Vec<u8>, input: &[u8], escaped: &[bool; 256])
+    ensures text { out.new ≡ out.old ++ specs.encode escaped.now input.now }
+    ensures ascii { specs.Covers escaped.now → specs.is_ascii out.old ≡ true → specs.is_ascii out.new ≡ true }
+    ensures round_trip {
+        get_or escaped.now 37 true ≡ true → specs.decode false (specs.encode escaped.now input.now) ≡ input.now
+    }
+{
+    let mut i = 0;
+    while i < input.len() {
+        let end = plain_end(input, i, escaped);
+        append(out, input, i, end);
+        i = end;
+        if end < input.len() {
+            push_escape(out, input[end]);
+            i = end + 1;
+        }
+    }
+}
+
+/// Where the run of bytes from `i` that stay as they are ends.
+#[total]
+fn plain_end(input: &[u8], i: usize, escaped: &[bool; 256]) -> usize
+    requires { i ≤ length input.now }
+    ensures inside { (i ≤ result) × (result ≤ length input.now) }
+    ensures run {
+        specs.encode escaped.now (drop i input.now)
+            ≡ drop i (take result input.now) ++ specs.encode escaped.now (drop result input.now)
+    }
+    ensures stops { (x : ℕ) → get_elem? input.now result ≡ Some x → get_or escaped.now x true ≡ true }
+{
+    let mut end = i;
+    while end < input.len() {
+        if escaped[input[end] as usize] {
+            return end;
+        }
+        end += 1;
+    }
+    end
+}
+
+/// Appends `%XX`.
+#[total]
+fn push_escape(out: &mut Vec<u8>, x: u8)
+    ensures { out.new ≡ out.old ++ specs.escape x }
+{
+    out.extend_from_slice(&[37, hex(x / 16), hex(x % 16)]);
+}
+
+/// What the decoder gives for the escape or the byte at `i`, and where the next one starts.
+#[total]
+fn unit(input: &[u8], i: usize, plus_is_space: bool) -> (u8, usize)
+    requires { i < length input.now }
+    ensures gives {
+        specs.decode plus_is_space (drop i input.now) ≡ result.0 ∷ specs.decode plus_is_space (drop result.1 input.now)
+    }
+    ensures moves { (i < result.1) × (result.1 ≤ length input.now) }
+{
+    let x = input[i];
+    if x != 37 {
+        return (if plus_is_space && x == 43 { 32 } else { x }, i + 1);
+    }
+    if input.len() - i <= 2 {
+        return (37, i + 1);
+    }
+    match (digit(input[i + 1]), digit(input[i + 2])) {
+        (Some(high), Some(low)) => (high * 16 + low, i + 3),
+        _ => (37, i + 1),
+    }
+}
+
+/// Where the run of bytes from `i` that stand for themselves ends.
+#[total]
+fn literal_end(input: &[u8], i: usize, plus_is_space: bool) -> usize
+    requires { i ≤ length input.now }
+    ensures inside { (i ≤ result) × (result ≤ length input.now) }
+    ensures run {
+        specs.decode plus_is_space (drop i input.now)
+            ≡ drop i (take result input.now) ++ specs.decode plus_is_space (drop result input.now)
+    }
+    ensures moves {
+        (x : ℕ) → get_elem? input.now i ≡ Some x → x ≢ 37 → (x ≡ 43 → plus_is_space ≡ false) → i < result
+    }
+{
+    let mut end = i;
+    while end < input.len() {
+        let x = input[end];
+        if x == 37 || (x == 43 && plus_is_space) {
+            return end;
+        }
+        end += 1;
+    }
+    end
+}
+
+/// Undoes percent-encoding. A `%` without two digits after it stands for itself. With
+/// `plus_is_space`, as in a form, `+` is a space.
+#[total]
+pub fn decode(input: &[u8], plus_is_space: bool) -> Vec<u8>
+    ensures { result ≡ specs.decode plus_is_space input.now }
+{
+    let mut out = Vec::with_capacity(input.len());
+    let mut i = 0;
+    while i < input.len() {
+        let x = input[i];
+        if x == 37 || (x == 43 && plus_is_space) {
+            let (byte, next) = unit(input, i, plus_is_space);
+            out.push(byte);
+            i = next;
+        } else {
+            let end = literal_end(input, i, plus_is_space);
+            append(&mut out, input, i, end);
+            i = end;
+        }
+    }
+    out
+}
