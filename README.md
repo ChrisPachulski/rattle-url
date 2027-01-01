@@ -34,14 +34,18 @@ bazel_dep(name = "rattle")
 local_path_override(module_name = "rattle", path = "/path/to/rattle/rattle")
 
 bazel_dep(name = "rattle_url")
-local_path_override(module_name = "rattle_url", path = "../rattle-url")
+git_override(
+    module_name = "rattle_url",
+    remote = "https://github.com/ChrisPachulski/rattle-url.git",
+    branch = "main",  # or pin it: commit = "..."
+)
 ```
 
 and `"@rattle_url//:rattle_url"` in the `deps` of your crate. `rattle` is the `rattle/` folder of a checkout of
 [Rattle](https://github.com/anthropics/rattle) whose compiler is built; to build here, set its path in this repository's
 `MODULE.bazel` too.
 
-With cargo (Rust 2024 edition; tested with 1.96): `rattle_url = { path = "../rattle-url" }`.
+With cargo (Rust 2024 edition; tested with 1.96): `rattle_url = { git = "https://github.com/ChrisPachulski/rattle-url" }`.
 
 ```rust
 use rattle_url::Url;
