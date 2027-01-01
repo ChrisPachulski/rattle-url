@@ -1,0 +1,15 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "rattle_url",
+    const_eval = True,
+    visibility = ["//visibility:public"],
+    deps = ["@rattle//library/std"],
+)
+
+# Runs the crate's #[test] functions.
+rattle_test(
+    name = "rattle_url_test",
+    crate = ":rattle_url",
+    proved = False,
+)

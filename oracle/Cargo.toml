@@ -1,0 +1,18 @@
+# Compares rattle_url with url, and generates its table of host name characters from idna. Needs crates.io;
+# not part of the library.
+[package]
+name = "oracle_url"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+idna = "=1.1.0"
+unicode-bidi = "0.3"
+unicode-normalization = "0.1.24"
+
+[dev-dependencies]
+rattle_url = { path = ".." }
+url = "=2.5.9"

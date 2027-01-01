@@ -1,0 +1,177 @@
+//! Writes src/tables.rs to stdout, from what idna 1.1.0 does with each character.
+//!   cd oracle; cargo run -q --bin gen_idna
+
+use idna::uts46::{AsciiDenyList, Hyphens, Uts46};
+use unicode_bidi::{BidiClass, bidi_class};
+use unicode_normalization::char::{canonical_combining_class, is_combining_mark};
+use unicode_normalization::{IsNormalized, is_nfc_quick};
+
+/// What idna maps `c` to between two letters, or `None` if it refuses it.
+fn mapping(uts46: &Uts46, c: char) -> Option<String> {
+    let name = format!("a{c}b");
+    let (out, result) =
+        uts46.to_unicode(name.as_bytes(), AsciiDenyList::EMPTY, Hyphens::Allow);
+    result.ok()?;
+    Some(out.strip_prefix('a')?.strip_suffix('b')?.to_string())
+}
+
+/// Whether `c` needs no rule about its neighbours.
+fn stands_alone(c: char) -> bool {
+    !is_combining_mark(c)
+        && canonical_combining_class(c) == 0
+        && !matches!(c, '\u{200c}' | '\u{200d}')
+        && !matches!(bidi_class(c), BidiClass::R | BidiClass::AL | BidiClass::AN)
+        && is_nfc_quick(std::iter::once(c)) == IsNormalized::Yes
+}
+
+/// Characters that nobody names a host with: the table leaves out what they map to.
+fn is_rare(c: char) -> bool {
+    // Circled and squared words, and Han that only old character sets tell apart.
+    matches!(c, '\u{3200}'..='\u{33ff}' | '\u{f900}'..='\u{faff}' | '\u{10000}'..)
+        // The code has these as a range: they become nothing.
+        || matches!(c, '\u{fe00}'..='\u{fe0f}')
+}
+
+fn push_range(ranges: &mut Vec<(u32, u32)>, c: u32) {
+    match ranges.last_mut() {
+        Some((_, end)) if *end + 1 == c => *end = c,
+        _ => ranges.push((c, c)),
+    }
+}
+
+fn print_rows(rows: &[String]) {
+    let mut line = String::new();
+    for row in rows {
+        if !line.is_empty() && line.len() + row.len() + 6 > 100 {
+            println!("    {line}");
+            line.clear();
+        }
+        if !line.is_empty() {
+            line.push(' ');
+        }
+        line.push_str(row);
+        line.push(',');
+    }
+    if !line.is_empty() {
+        println!("    {line}");
+    }
+}
+
+fn main() {
+    let uts46 = Uts46::new();
+    let mut valid: Vec<(u32, u32)> = Vec::new();
+    let mut single: Vec<(u32, u32)> = Vec::new();
+    let mut other: Vec<(u32, String)> = Vec::new();
+    for c in ('\u{80}'..=char::MAX).filter(|c| !matches!(c, '\u{200c}' | '\u{200d}')) {
+        let Some(to) = mapping(&uts46, c) else {
+            continue;
+        };
+        if !to.chars().all(|c| c.is_ascii() || stands_alone(c)) {
+            continue;
+        }
+        let code = u32::from(c);
+        let mut chars = to.chars();
+        match (chars.next(), chars.next()) {
+            (Some(only), None) if only == c => push_range(&mut valid, code),
+            (Some(only), None) => single.push((code, u32::from(only))),
+            _ => other.push((code, to)),
+        }
+    }
+    let is_valid = |c: u32| valid.iter().any(|(start, end)| *start <= c && c <= *end);
+
+    // Capitals just before their small letters.
+    let mut alternating: Vec<(u32, u32)> = Vec::new();
+    // Runs that move by the same distance.
+    let mut shifted: Vec<(u32, u32, u32)> = Vec::new();
+    for (from, to) in &single {
+        if *to == *from + 1 && is_valid(*to) {
+            match alternating.last_mut() {
+                Some((_, end)) if *end + 1 == *from => *end = *to,
+                _ => alternating.push((*from, *to)),
+            }
+            continue;
+        }
+        match shifted.last_mut() {
+            Some((start, end, first)) if *end + 1 == *from && *first + (*from - *start) == *to => {
+                *end = *from;
+            }
+            _ => shifted.push((*from, *from, *to)),
+        }
+    }
+    // Short runs are quicker to find in the sorted list.
+    let mut lone: Vec<(u32, u32)> = Vec::new();
+    let keep = |start: u32, end: u32| end - start >= 5;
+    for (start, end) in &alternating {
+        if !keep(*start, *end) {
+            lone.extend((*start..*end).step_by(2).map(|c| (c, c + 1)));
+        }
+    }
+    alternating.retain(|(start, end)| keep(*start, *end));
+    for (start, end, first) in &shifted {
+        if !keep(*start, *end) {
+            lone.extend((*start..=*end).map(|c| (c, first + (c - start))));
+        }
+    }
+    shifted.retain(|(start, end, _)| keep(*start, *end));
+    lone.retain(|(from, _)| !is_rare(char::from_u32(*from).unwrap()));
+    other.retain(|(from, _)| !is_rare(char::from_u32(*from).unwrap()));
+    for (from, to) in lone {
+        other.push((from, char::from_u32(to).unwrap().to_string()));
+    }
+    other.sort();
+    // The small letters of an alternating range are found there.
+    let taken = |c: u32| alternating.iter().any(|(start, end)| *start <= c && c <= *end);
+    let mut rest: Vec<(u32, u32)> = Vec::new();
+    for (start, end) in &valid {
+        for c in (*start..=*end).filter(|c| !taken(*c)) {
+            push_range(&mut rest, c);
+        }
+    }
+    let valid = rest;
+
+    println!("//! What the characters of a host name become, generated by oracle/ from");
+    println!("//! idna 1.1.0. Do not edit.");
+    println!("//!   cd oracle; cargo run -q --bin gen_idna");
+    println!("//!");
+    println!("//! Ranges are inclusive and sorted.");
+    println!();
+    println!("/// They stay as they are.");
+    println!("pub static VALID: [(u32, u32); {}] = [", valid.len());
+    let row = |(a, b): &(u32, u32)| format!("(0x{a:X}, 0x{b:X})");
+    print_rows(&valid.iter().map(row).collect::<Vec<_>>());
+    println!("];");
+    println!();
+    println!("/// Every second one, from the first, becomes the next.");
+    println!("pub static ALTERNATING: [(u32, u32); {}] = [", alternating.len());
+    print_rows(&alternating.iter().map(row).collect::<Vec<_>>());
+    println!("];");
+    println!();
+    println!("/// The first of the range becomes the third number, the next one the number after it.");
+    println!("pub static SHIFTED: [(u32, u32, u32); {}] = [", shifted.len());
+    let row = |(a, b, c): &(u32, u32, u32)| format!("(0x{a:X}, 0x{b:X}, 0x{c:X})");
+    print_rows(&shifted.iter().map(row).collect::<Vec<_>>());
+    println!("];");
+    println!();
+    println!("/// They become these texts.");
+    println!("pub static MAPPED: [(u32, &str); {}] = [", other.len());
+    let row = |(a, s): &(u32, String)| {
+        let escaped: String = s
+            .chars()
+            .map(|c| match c {
+                '"' | '\\' => format!("\\{c}"),
+                c if c.is_ascii_graphic() || c == ' ' => c.to_string(),
+                c => format!("\\u{{{:X}}}", u32::from(c)),
+            })
+            .collect();
+        format!("(0x{a:X}, \"{escaped}\")")
+    };
+    print_rows(&other.iter().map(row).collect::<Vec<_>>());
+    println!("];");
+    eprintln!(
+        "{} valid ranges, {} alternating, {} shifted, {} mapped",
+        valid.len(),
+        alternating.len(),
+        shifted.len(),
+        other.len()
+    );
+}

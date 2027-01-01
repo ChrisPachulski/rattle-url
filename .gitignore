@@ -1,0 +1,6 @@
+/bazel-*
+target/
+/Cargo.lock
+/bench/Cargo.lock
+MODULE.bazel.lock
+.DS_Store

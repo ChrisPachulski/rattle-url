@@ -1,0 +1,11 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+rattle_binary(
+    name = "bench_url",
+    o3 = True,
+    proved = False,
+    deps = [
+        "//:rattle_url",
+        "@rattle//library/std",
+    ],
+)

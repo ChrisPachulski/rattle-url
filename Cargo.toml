@@ -1,0 +1,9 @@
+[package]
+name = "rattle_url"
+version = "0.1.0"
+edition = "2024"
+license = "MIT AND Unicode-3.0"
+description = "URLs by the WHATWG rules, with the names and results of url 2.5"
+publish = false
+
+[dependencies]
