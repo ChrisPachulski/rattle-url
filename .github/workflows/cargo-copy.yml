@@ -1,0 +1,13 @@
+name: Cargo copy
+# Cargo builds a copy of the proved code without its contracts. This fails if the two differ.
+# It doesn't look at files that are written by hand for cargo alone.
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  twin:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: CARGO_MANIFEST_DIR="$PWD" rustc --edition 2024 -o "$RUNNER_TEMP/twin" src/bin/twin.rs && "$RUNNER_TEMP/twin" --check
+        working-directory: oracle
