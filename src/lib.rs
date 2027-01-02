@@ -15,6 +15,8 @@ pub mod percent;
 mod position;
 pub mod quirks;
 mod segments;
+#[cfg(feature = "serde")]
+mod serde;
 #[cfg(test)]
 mod tests;
 

@@ -6,14 +6,14 @@
 
 <p align="center">
   <img src="https://img.shields.io/badge/license-MIT%20AND%20Unicode--3.0-111111?style=flat-square" alt="License: MIT AND Unicode-3.0">
-  <img src="https://img.shields.io/badge/dependencies-none-111111?style=flat-square" alt="Dependencies: none">
+  <img src="https://img.shields.io/badge/dependencies-none%20by%20default-111111?style=flat-square" alt="Dependencies: none by default">
   <img src="https://img.shields.io/badge/Rattle%20build-parser%20proved%20total-111111?style=flat-square" alt="Rattle build: the parser is proved to end and not to panic">
 </p>
 
 `https:/Example.COM:443/a/../b` looks broken. By the WHATWG rules it still reads as `https://example.com/b`.
 
 `rattle_url` reads and changes URLs by the [URL Standard](https://url.spec.whatwg.org/), for
-[Rattle](https://github.com/anthropics/rattle) and Rust, with no dependencies. It has the names of
+[Rattle](https://github.com/anthropics/rattle) and Rust, with no dependencies unless you ask for serde. It has the names of
 [url](https://github.com/servo/rust-url) 2.5.9. Its parser is proved to end and not to panic, whatever the input.
 
 ## Features
@@ -24,6 +24,9 @@
   `Position`, `ParseOptions`, `quirks` and the rest are called what they are called there.
 - **International host names** by the rules of UTS #46, in every script: normal form C, punycode, joiners, and names
   that are written from right to left.
+- **File paths** of Unix and Windows: drive letters, network paths and `\\?\` prefixes. Nothing was run on Windows itself,
+  see [What was tested](#what-was-tested).
+- **serde**, by a cargo feature that is off by default: `Url` and `Host` are written and read as url does it.
 - **Changes are escaped.** `query_pairs_mut` and the setters for the user, path, query and fragment escape what they write.
 - **Proved.** [Proof status](#proof-status) quotes the contracts.
 
@@ -48,6 +51,9 @@ and `"@rattle_url//:rattle_url"` in the `deps` of your crate. `rattle` is the `r
 `MODULE.bazel` too.
 
 With cargo (Rust 2024 edition; tested with 1.96): `rattle_url = { git = "https://github.com/ChrisPachulski/rattle-url" }`.
+
+For `Serialize` and `Deserialize`, add `features = ["serde"]`. That brings in the crates
+serde and serde_derive, and it is for cargo only. Rattle has no serde, so the Bazel build has no such feature.
 
 ```rust
 use rattle_url::Url;
@@ -147,7 +153,22 @@ only. It could panic or give a wrong answer. Builds by cargo are not covered: th
   library's result, but for 118 changes to paths after `/.`, which ada can't be asked about. URLs left by the two setters
   named under [Limits](#limits) weren't compared further. Run them with
   `cd oracle && cargo test --release`.
-- 13 unit tests, under rustc (`cargo test`) and under Rattle (`bazel test //:rattle_url_test`).
+- The feature serde, in `oracle/tests/with_serde.rs`, against url 2.5.9 with its feature serde: 250,031 texts and 308 other JSON
+  values, in JSON and bincode. Both wrote the same, and refused the same with the same words. 2,814 texts are not in that
+  comparison, since the two parsers differ on them.
+- Unix file paths, in `oracle/paths/`, against url 2.5.9: 4 seeds of 1,000,000 generated paths and 1,000,000 generated URLs, with
+  the same results.
+- **Windows file paths: the same tests, but in an interpreter.** We have no Windows machine.
+  [Miri](https://github.com/rust-lang/miri) on x86-64 Linux ran this library, the Windows code of the real url 2.5.9 and that
+  of Rust's own `Path`, all compiled for `x86_64-pc-windows-gnu`. The results were the same for 3,192 listed and 4,500
+  generated paths, each as a file and as a directory, for 884 listed and 12,000 generated URLs, for 5 paths that aren't
+  Unicode, and for the examples in url's own Windows tests. The generated paths were stopped there by a time limit, and
+  Miri's checks of memory were off in these long runs. In 4
+  comparisons only url refused a server name, for its punycode, as under [Limits](#limits). Of 838 URLs the paths weren't
+  compared, since the two parsers differ on them. 6 mistakes that we planted in the Windows code were all found.
+  `cargo check` passes for `x86_64-pc-windows-gnu` and `x86_64-pc-windows-msvc`, with serde.
+  **Not run:** anything on a real Windows or in Wine, a linked Windows program, and a Rattle build for Windows.
+- 14 unit tests, under rustc (`cargo test`), under Rattle (`bazel test //:rattle_url_test`) and, for Windows, in Miri.
 - `cd oracle && cargo run -q --bin twin -- --check` says whether `core/twin/` is up to date. The programs in `bench/` print
   the same checksums over the proved core, over its twin and over url 2.5.9.
 
@@ -162,10 +183,12 @@ only. It could panic or give a wrong answer. Builds by cargo are not covered: th
 - As in url, `set_path` on a URL such as `mailto:` doesn't escape `?` and `#`, and `set_host` leaves `localhost` in a `file:`
   URL, so those two can leave a URL that reads differently when it is parsed again.
 - A label of more than 1,000 characters that aren't all ASCII is refused, as in url.
-- `ParseOptions` has no `syntax_violation_callback`. `socket_addrs` and serde are left out.
-- File paths are those of Unix.
+- `ParseOptions` has no `syntax_violation_callback`. `socket_addrs` is left out.
+- A Windows path has to be Unicode and to start with a drive or with a server and share, as in url. On a system that is
+  neither Unix nor Windows the library doesn't compile.
+- url's `serialize_internal` and `deserialize_internal`, which write its offsets, are left out.
 - Rattle has no `&url[Position::A..Position::B]`. `url.between(Position::A, Position::B)` does the same there.
-- All the results above are from x86-64 Linux. No other platform is claimed to work.
+- All the results above are from x86-64 Linux, and those for Windows from Miri there. No other platform is claimed to work.
 
 ## Credits
 

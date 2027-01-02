@@ -4,7 +4,8 @@ in LICENSE. What comes from them, or is close to them, stays under their own ter
 ================================================================================
 url 2.5.9, idna 1.1.0 and percent-encoding 2.3.2 (MIT or Apache-2.0; used under MIT)
 https://github.com/servo/rust-url
-src/ and core/ are ported from them.
+src/ and core/ are ported from them, with the file paths of Windows (src/file_path.rs) and the feature serde (src/serde.rs).
+The examples in oracle/paths/tests/paths.rs that it names as such are from tests/unit.rs of url.
 ================================================================================
 
 Copyright (c) 2013-2025 The rust-url developers

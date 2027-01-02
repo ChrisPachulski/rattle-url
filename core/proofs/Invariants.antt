@@ -43,7 +43,8 @@ from Rattle.rattle_url_core.crate.given use
     parse-push_lower-given,
     parse-parse_port-given,
     idna-punycode-smallest-given,
-    idna-write_name-given
+    idna-write_name-given,
+    url-impl-Url-set_names-given
 from Rattle.rattle_url_core.specs use after, before, decode, encode, form_encode, parse, write, is_ascii, Grows, HighBytes, Keeps
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
@@ -374,4 +375,11 @@ idna-punycode-smallest = record {
 abbrev pub idna-write_name {𝓁} : idna-write_name-given {𝓁, _}
 idna-write_name = record {
   loop-x = λ now. Grows now.args.out.old now.out.old;
+}
+
+abbrev pub url-impl-Url-set_names {𝓁} : url-impl-Url-set_names-given {𝓁, _}
+url-impl-Url-set_names = record {
+  loop-i = λ now. (now.i ≤ length now.names.now) × (is_ascii now.out ≡ true) × (get_elem? now.out now.self.old.scheme_end ≡ Some 58)
+    × (now.start ≤ length now.out);
+  loop-i-measure = λ now. length now.names - now.i;
 }

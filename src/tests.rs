@@ -214,12 +214,29 @@ fn file_urls() {
         assert_eq!(text(input), expected, "{input}");
     }
     assert_eq!(parse("file://h/C:/a").join("/b").unwrap().as_str(), "file://h/C:/b");
+}
+
+#[cfg(not(windows))]
+#[test]
+fn file_paths() {
     let url = Url::from_file_path("/tmp/a b/ü?.txt").unwrap();
     assert_eq!(url.as_str(), "file:///tmp/a%20b/%C3%BC%3F.txt");
     assert_eq!(url.to_file_path().unwrap(), std::path::PathBuf::from("/tmp/a b/ü?.txt"));
     assert_eq!(Url::from_directory_path("/tmp").unwrap().as_str(), "file:///tmp/");
     assert_eq!(Url::from_file_path("tmp"), Err(()));
+    assert_eq!(Url::from_file_path("/").unwrap().as_str(), "file:///");
+    assert_eq!(Url::from_file_path("/C|/../%41").unwrap().as_str(), "file:///C|/../%2541");
     assert_eq!(parse("file://host/x").to_file_path(), Err(()));
+}
+
+#[cfg(windows)]
+#[test]
+fn file_paths() {
+    let url = Url::from_file_path(r"C:\a b\ü#.txt").unwrap();
+    assert_eq!(url.as_str(), "file:///C:/a%20b/%C3%BC%23.txt");
+    assert_eq!(url.to_file_path().unwrap(), std::path::PathBuf::from(r"C:\a b\ü#.txt"));
+    assert_eq!(Url::from_directory_path(r"\\server\share").unwrap().as_str(), "file://server/share/");
+    assert_eq!(Url::from_file_path(r"\tmp"), Err(()));
 }
 
 #[test]

@@ -10,6 +10,10 @@ publish = false
 default = ["index"]
 # `&url[Position::A..Position::B]`
 index = []
+# Serialize and Deserialize for Url and Host, as in url. Only cargo builds this.
+serde = ["dep:serde", "dep:serde_derive"]
 
 [dependencies]
 rattle_url_core = { path = "core" }
+serde = { version = "1", optional = true }
+serde_derive = { version = "1", optional = true }

@@ -9,6 +9,7 @@ use crate::error::ParseError;
 use crate::percent::lossy;
 
 /// The host of a URL.
+#[cfg_attr(feature = "serde", derive(serde_derive::Serialize, serde_derive::Deserialize))]
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Host<S = String> {
     /// A name. One of a special URL is lower-case ASCII, with punycode for other letters.

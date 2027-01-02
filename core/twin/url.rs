@@ -336,6 +336,23 @@ impl Url {
         }
     }
 
+    /// Makes the path of these names, each after a slash. In a name only bytes are escaped, so a `..` stays one.
+    pub fn set_names(&mut self, names: &[&[u8]]) {
+        let start = self.head_end();
+        let set = if is_special(self.kind()) { Set::SpecialSegment } else { Set::Segment };
+        let mut out = part(&self.text, 0, start);
+        let mut i = 0;
+        while i < names.len() {
+            out.push(b'/');
+            encode(&mut out, names[i], table(set));
+            i += 1;
+        }
+        if out.len() == start {
+            out.push(b'/');
+        }
+        self.replace_path(out, start);
+    }
+
     pub fn set_fragment(&mut self, fragment: Option<&[u8]>) {
         self.text.truncate(self.query_end);
         if let Some(fragment) = fragment {

@@ -15,7 +15,9 @@ icu_properties = "2"
 [dev-dependencies]
 ada-url = "=4.0.0"
 idna = "=1.1.0"
-rattle_url = { path = ".." }
+rattle_url = { path = "..", features = ["serde"] }
 rattle_url_core = { path = "../core" }
+serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-url = { version = "=2.5.9", features = ["expose_internals"] }
+url = { version = "=2.5.9", features = ["expose_internals", "serde"] }
+bincode = { version = "1" }

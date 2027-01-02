@@ -1,0 +1,16 @@
+# File paths of rattle_url against those of url, for the system that this is compiled for. It is apart from
+# oracle/ since ada-url, which that needs, can't be built for Windows here. For Windows, run it in Miri:
+#   ORACLE_CASES=1000 MIRIFLAGS="-Zmiri-env-forward=ORACLE_CASES -Zmiri-disable-validation -Zmiri-disable-stacked-borrows" \
+#     cargo +nightly miri test --release --target x86_64-pc-windows-gnu -- --nocapture
+# That takes about 20 minutes. The two -Zmiri-disable flags leave out checks of memory, which make it slower.
+[package]
+name = "oracle_url_paths"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dev-dependencies]
+rattle_url = { path = "../.." }
+url = "=2.5.9"
